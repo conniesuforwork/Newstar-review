@@ -1,0 +1,157 @@
+/* 欣莘考核系統 — 前台共用程式（主管頁 index.html 與後台 admin.html 共用） */
+
+// ★ 部署 Apps Script 後，把網址貼在這裡
+const API_URL = 'https://script.google.com/macros/s/請貼上你的部署ID/exec';
+
+/* ---------------- API ---------------- */
+async function api(action, data = {}, { retries = 2, timeout = 30000 } = {}) {
+  const body = JSON.stringify({ action, token: sessionStorage.getItem('xs_token') || '', ...data });
+  let lastErr;
+  for (let i = 0; i <= retries; i++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const res = await fetch(API_URL, { method: 'POST', body, signal: ctrl.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' } });
+      clearTimeout(t);
+      const j = await res.json();
+      if (j.relogin) { sessionStorage.removeItem('xs_token'); location.reload(); }
+      return j;
+    } catch (e) {
+      clearTimeout(t);
+      lastErr = e;
+      await new Promise(r => setTimeout(r, 800 * (i + 1)));
+    }
+  }
+  return { ok: false, error: '連線失敗，請檢查網路後再試一次' + (lastErr ? '' : '') };
+}
+
+/* ---------------- 加密（瀏覽器 Web Crypto） ----------------
+ * 主管送出：隨機 AES-256-GCM 金鑰加密內容，再用管理者 RSA 公鑰包住 AES 金鑰。
+ * 管理者解鎖：解密密碼 → PBKDF2 → 解開 RSA 私鑰 → 解開每筆資料。 */
+const b64 = {
+  enc: (buf) => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); },
+  dec: (str) => Uint8Array.from(atob(str), c => c.charCodeAt(0))
+};
+const RSA = { name: 'RSA-OAEP', hash: 'SHA-256' };
+const PBKDF2_ITER = 310000;
+
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: PBKDF2_ITER, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+async function createKeys(pass) {
+  const kp = await crypto.subtle.generateKey({ ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['encrypt', 'decrypt']);
+  const pub = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  const priv = await crypto.subtle.exportKey('pkcs8', kp.privateKey);
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const k = await deriveKey(pass, salt);
+  const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, priv);
+  return { publicKey: JSON.stringify(pub), bundle: JSON.stringify({ s: b64.enc(salt), i: b64.enc(iv), c: b64.enc(c), n: PBKDF2_ITER }) };
+}
+
+async function unlockPrivateKey(pass, bundleStr) {
+  const b = JSON.parse(bundleStr);
+  const k = await deriveKey(pass, b64.dec(b.s));
+  const pkcs8 = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.dec(b.i) }, k, b64.dec(b.c)); // 密碼錯誤會在這裡失敗
+  return crypto.subtle.importKey('pkcs8', pkcs8, RSA, false, ['decrypt']);
+}
+
+async function encryptFor(publicKeyStr, obj) {
+  const pub = await crypto.subtle.importKey('jwk', JSON.parse(publicKeyStr), RSA, false, ['encrypt']);
+  const aes = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ak = await crypto.subtle.importKey('raw', aes, 'AES-GCM', false, ['encrypt']);
+  const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, ak, new TextEncoder().encode(JSON.stringify(obj)));
+  const wk = await crypto.subtle.encrypt(RSA, pub, aes);
+  return JSON.stringify({ k: b64.enc(wk), i: b64.enc(iv), c: b64.enc(c) });
+}
+
+async function decryptWith(privKey, str) {
+  const o = JSON.parse(str);
+  const aes = await crypto.subtle.decrypt(RSA, privKey, b64.dec(o.k));
+  const ak = await crypto.subtle.importKey('raw', aes, 'AES-GCM', false, ['decrypt']);
+  const p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.dec(o.i) }, ak, b64.dec(o.c));
+  return JSON.parse(new TextDecoder().decode(p));
+}
+
+/* ---------------- 計分規則 ---------------- */
+const BANDS = [
+  { tag: 'A 優異', lo: 18, hi: 20, color: '#1E3A5F', need: true },
+  { tag: 'B 良好', lo: 15, hi: 17, color: '#3F6E9E', need: false },
+  { tag: 'C 符合', lo: 11, hi: 14, color: '#6B7A8F', need: false },
+  { tag: 'D 待加強', lo: 6, hi: 10, color: '#B45309', need: true },
+  { tag: 'E 不符', lo: 0, hi: 5, color: '#C62828', need: true }
+];
+const ADJ_ITEM_MAX = 5, ADJ_CAP = 5;
+
+function behaviorItems(tpl) { return (tpl?.items || []).filter(i => i.type === '行為'); }
+function otherItems(tpl) { return (tpl?.items || []).filter(i => i.type !== '行為'); }
+
+// 業績達成率 → 1~10 分：<70% 5 分、75% 6、80% 7、85% 8、90% 9、95% 以上 10
+function tierFromPct(p) {
+  p = Number(p);
+  if (!isFinite(p)) return null;
+  if (p >= 95) return 10; if (p >= 90) return 9; if (p >= 85) return 8; if (p >= 80) return 7; if (p >= 75) return 6; return 5;
+}
+function otherPoints(item, input) {
+  if (input === '' || input == null) return null;
+  if (item.conv === '達成率') { const t = tierFromPct(input); return t == null ? null : round1(t / 10 * item.w); }
+  const n = Number(input); if (!isFinite(n)) return null;
+  return round1(Math.max(0, Math.min(item.w, n)));
+}
+function round1(n) { return Math.round(n * 10) / 10; }
+function behaviorScore(tpl, payload) {
+  let sum = 0;
+  behaviorItems(tpl).forEach((it, i) => { const c = payload.cats?.[i]; if (c && c.score != null) sum += c.score / 20 * it.w; });
+  return round1(sum);
+}
+function adjOf(payload) {
+  const b = Math.min(ADJ_CAP, (payload?.bonus || []).reduce((s, x) => s + (Number(x.pts) || 0), 0));
+  const m = Math.min(ADJ_CAP, (payload?.minus || []).reduce((s, x) => s + (Number(x.pts) || 0), 0));
+  return { bonus: b, minus: m, net: b - m };
+}
+function gradeOf(t) { return t >= 90 ? '優' : t >= 80 ? '甲' : t >= 70 ? '乙' : t >= 60 ? '丙' : '丁'; }
+
+/* emp: 員工；tpl: 模板；r1/r2: 解密後的評核內容（或 null）；kpi: 解密後的 {項目: 輸入值} */
+function computeEmployee(emp, tpl, r1, r2, kpi) {
+  const out = { b1: null, b2: null, behavior: null, others: [], adj: { bonus: 0, minus: 0, net: 0 }, total: null, grade: '—', complete: false, missing: [] };
+  if (!tpl) { out.missing.push('找不到模板'); return out; }
+  const two = !!emp.r2;
+  if (r1) out.b1 = behaviorScore(tpl, r1); else out.missing.push('第一評核未送出');
+  if (two) { if (r2) out.b2 = behaviorScore(tpl, r2); else out.missing.push('第二評核未送出'); }
+  if (out.b1 != null && (!two || out.b2 != null)) {
+    if (two) { const p1 = emp.p1 || 70, p2 = emp.p2 || 30, s = p1 + p2; out.behavior = round1((out.b1 * p1 + out.b2 * p2) / s); }
+    else out.behavior = out.b1;
+  }
+  if (r1) out.adj = adjOf(r1);
+  let otherSum = 0, otherOk = true;
+  otherItems(tpl).forEach(it => {
+    const pts = otherPoints(it, kpi ? kpi[it.name] : null);
+    out.others.push({ name: it.name, w: it.w, input: kpi ? kpi[it.name] : null, pts });
+    if (pts == null) otherOk = false; else otherSum += pts;
+  });
+  if (!otherOk) out.missing.push('業績／KPI 未匯入');
+  if (out.behavior != null && otherOk) {
+    out.total = round1(out.behavior + otherSum + out.adj.net);
+    out.grade = gradeOf(out.total);
+    out.complete = true;
+  }
+  return out;
+}
+
+/* ---------------- 小工具 ---------------- */
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function $(sel, root = document) { return root.querySelector(sel); }
+function toast(msg, type = '') {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.className = 'show ' + type;
+  clearTimeout(t._h); t._h = setTimeout(() => t.className = '', 3200);
+}
+function setBusy(btn, busy, text) {
+  if (!btn) return;
+  if (busy) { btn._t = btn.textContent; btn.textContent = text || '處理中…'; btn.disabled = true; }
+  else { btn.textContent = btn._t || btn.textContent; btn.disabled = false; }
+}
+
+if (typeof module !== 'undefined') module.exports = { tierFromPct, otherPoints, behaviorScore, adjOf, gradeOf, computeEmployee, createKeys, unlockPrivateKey, encryptFor, decryptWith, BANDS };

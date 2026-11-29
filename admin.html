@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>欣莘考核系統｜人資後台</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+.tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
+.tabs button{border:0;background:none;padding:14px 14px;font-weight:500;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
+.tabs button.on{color:var(--navy);border-bottom-color:var(--navy);font-weight:700}
+.wide{max-width:1280px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px}
+@media(min-width:760px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#fff;border-radius:12px;padding:14px}.stat span{font-size:12px;color:var(--mute)}.stat b{display:block;font-size:24px;color:var(--navy)}
+.tbl{background:#fff;border-radius:12px;overflow-x:auto}
+table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.filters select,.filters input{height:40px;border:1px solid #D4D2CC;border-radius:8px;padding:0 10px;background:#fff}
+.chip{height:36px;padding:0 14px;border-radius:18px;border:1px solid #D4D2CC;background:#fff;font-size:13px}
+.chip.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.lockbar{background:var(--tint);color:var(--navy);font-size:12px;padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.kv{display:grid;grid-template-columns:160px 1fr;gap:8px 12px;align-items:center}
+.kv label{color:var(--mute);font-size:13px}
+.detail h3{margin:18px 0 8px;font-size:16px}
+.cmt{font-size:13px;line-height:1.7;background:var(--bg);border-radius:8px;padding:8px 10px;margin-top:4px;white-space:pre-wrap}
+.g{font-weight:700;color:var(--navy)}
+.num{text-align:right;white-space:nowrap}
+#printArea{display:none}
+@media print{body>*:not(#printArea){display:none!important}#printArea{display:block}#printArea .page{page-break-after:always;padding:8mm}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="printArea"></div>
+<script src="common.js"></script>
+<script>
+const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
+const app = document.getElementById('app');
+const IDLE_MS = 10 * 60 * 1000;
+
+/* ===== 登入 ===== */
+function viewLogin() {
+  app.innerHTML = `<div class="topbar"><div class="brand">欣莘醫美集團</div><h1>考核系統・人資後台</h1><div class="sub">僅限管理者 Email</div></div>
+  <div class="wrap center" style="max-width:440px"><div class="card">
+    <label class="muted" for="em">管理者 Email</label><input id="em" class="input" type="email" autocomplete="email" style="margin:6px 0 12px">
+    <button id="send" class="btn block">寄送驗證碼</button>
+    <div id="s2" class="hidden" style="margin-top:16px"><label class="muted" for="code">驗證碼</label>
+      <input id="code" class="input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="margin:6px 0 12px;letter-spacing:6px;font-size:20px">
+      <button id="go" class="btn primary block">登入</button></div>
+  </div><p class="note">每次登入都會寄通知信給管理者信箱並留下紀錄</p></div>`;
+  $('#send').onclick = async e => { setBusy(e.target, true, '寄送中…'); const r = await api('requestOtp', { email: $('#em').value.trim() }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); $('#s2').classList.remove('hidden'); $('#code').focus(); };
+  $('#go').onclick = async e => {
+    setBusy(e.target, true, '驗證中…'); const r = await api('verifyOtp', { email: $('#em').value.trim(), code: $('#code').value.trim() }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    if (r.role !== 'admin') return toast('此帳號沒有後台權限', 'bad');
+    sessionStorage.setItem('xs_token', r.token); loadData();
+  };
+}
+
+/* ===== 載入（此時資料仍是加密狀態） ===== */
+async function loadData() {
+  app.innerHTML = '<div class="wrap center"><p class="muted" style="text-align:center">載入中…</p></div>';
+  const r = await api('adminData');
+  if (!r.ok) { toast(r.error, 'bad'); if (/權限|登入/.test(r.error)) return viewLogin(); return app.innerHTML = `<div class="wrap"><div class="card">${esc(r.error)}</div><button class="btn" onclick="loadData()">重試</button></div>`; }
+  A.data = r;
+  if (!r.publicKey) return viewSetupKey();
+  if (!A.key) return viewUnlock();
+  await decryptAll(); render();
+}
+
+function viewSetupKey() {
+  app.innerHTML = `<div class="topbar"><div class="brand">第一次使用</div><h1>設定解密密碼</h1><div class="sub">只有你知道的密碼，系統不會儲存</div></div>
+  <div class="wrap" style="max-width:520px"><div class="card">
+    <div class="warnbox">這組密碼<b>忘記就無法救回</b>，所有考核資料都會打不開。請寫在只有你拿得到的地方（不要存在公司帳號裡）。</div>
+    <p class="muted" style="line-height:1.7">建議 12 字以上，不要跟公司帳號密碼相同。設定後，主管送出的分數與評語、你匯入的業績 KPI，在試算表中都只會是一串亂碼。</p>
+    <label class="muted" for="p1">解密密碼</label><input id="p1" type="password" class="input" style="margin:6px 0 12px" autocomplete="new-password">
+    <label class="muted" for="p2">再輸入一次</label><input id="p2" type="password" class="input" style="margin:6px 0 16px" autocomplete="new-password">
+    <button id="mk" class="btn primary block">建立加密金鑰</button></div></div>`;
+  $('#mk').onclick = async e => {
+    const p = $('#p1').value; if (p.length < 10) return toast('至少 10 個字', 'bad'); if (p !== $('#p2').value) return toast('兩次輸入不同', 'bad');
+    setBusy(e.target, true, '建立中（約 5 秒）…');
+    const k = await createKeys(p);
+    const r = await api('setupKeys', k);
+    setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad');
+    A.key = await unlockPrivateKey(p, k.bundle); toast('已建立，請記好密碼'); loadData();
+  };
+}
+
+function viewUnlock() {
+  app.innerHTML = `<div class="topbar"><div class="brand">欣莘考核系統</div><h1>輸入解密密碼</h1><div class="sub">連續錯 3 次會鎖 10 分鐘並寄信通知</div></div>
+  <div class="wrap center" style="max-width:440px"><div class="card">
+    <input id="pw" type="password" class="input" autocomplete="current-password" placeholder="解密密碼" style="margin-bottom:12px">
+    <button id="ul" class="btn primary block">解鎖查看</button></div>
+    <p class="note">閒置 10 分鐘會自動上鎖</p></div>`;
+  const go = async e => {
+    const btn = $('#ul'); setBusy(btn, true, '解鎖中…');
+    try { A.key = await unlockPrivateKey($('#pw').value, A.data.bundle); }
+    catch (err) {
+      A.key = null; const r = await api('reportUnlock', { ok: false }); setBusy(btn, false);
+      return toast(r.locked ? '錯誤 3 次，已鎖定 10 分鐘' : `密碼錯誤，還可以再試 ${r.remaining} 次`, 'bad');
+    }
+    api('reportUnlock', { ok: true });
+    setBusy(btn, false); await decryptAll(); render();
+  };
+  $('#ul').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#pw').focus();
+}
+
+function lockNow(msg) {
+  A.key = null; A.dec = {}; A.kpi = {}; $('#printArea').innerHTML = '';
+  document.querySelectorAll('.modal').forEach(m => m.remove());
+  if (A.data) viewUnlock(); if (msg) toast(msg);
+}
+function bumpIdle() { clearTimeout(A.idle); if (A.key) A.idle = setTimeout(() => lockNow('閒置 10 分鐘，已自動上鎖'), IDLE_MS); }
+['click', 'keydown', 'touchstart', 'scroll'].forEach(ev => document.addEventListener(ev, bumpIdle, { passive: true }));
+
+async function decryptAll() {
+  A.dec = {}; A.kpi = {};
+  for (const r of A.data.records) { if (r.data) try { A.dec[r.id] = await decryptWith(A.key, r.data); } catch (e) { A.dec[r.id] = null; } }
+  for (const k of A.data.kpi) { if (k.data) try { A.kpi[k.empId] = await decryptWith(A.key, k.data); } catch (e) {} }
+  bumpIdle();
+}
+
+/* ===== 計算 ===== */
+function latest(empId, role) {
+  const rs = A.data.records.filter(r => r.empId === empId && r.role === role && r.status === '已送出');
+  return rs[rs.length - 1] || null;
+}
+function rowOf(e) {
+  const tpl = A.data.bank[e.template];
+  const rec1 = latest(e.id, 1), rec2 = e.r2 ? latest(e.id, 2) : null;
+  const c = computeEmployee(e, tpl, rec1 && A.dec[rec1.id], rec2 && A.dec[rec2.id], A.kpi[e.id]);
+  return { e, tpl, rec1, rec2, c };
+}
+function mgrName(email) { const m = A.data.managers.find(x => x.email === email); return m ? m.name : (email || '—'); }
+
+/* ===== 主畫面 ===== */
+function render() {
+  const d = A.data, c = d.cycle;
+  const fbNew = d.feedback.filter(f => f.status === '未處理').length;
+  app.innerHTML = `
+  <div class="topbar"><div class="brand">欣莘醫美集團・人資後台</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1>${esc(c.name)}</h1>
+    <span><button id="lk" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">上鎖</button>
+    <button id="rf" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">重新整理</button></span></div>
+    <div class="sub">填寫期間 ${esc(c.start)} – ${esc(c.end)}・${c.isOpen ? '開放中' : c.beforeStart ? '尚未開放' : '已截止'}</div></div>
+  <div class="lockbar"><span>已解鎖：資料只解密在這個分頁，關閉或閒置 10 分鐘就會上鎖。試算表裡仍是加密亂碼。</span></div>
+  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="wrap wide" id="body"></div>`;
+  $('#lk').onclick = () => lockNow('已上鎖');
+  $('#rf').onclick = loadData;
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; render(); });
+  ({ sum: tabSum, kpi: tabKpi, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
+}
+
+function tabSum() {
+  const rows = A.data.employees.map(rowOf);
+  const depts = ['全部', ...new Set(A.data.employees.map(e => e.dept).filter(Boolean))];
+  const list = rows.filter(r => (A.dept === '全部' || r.e.dept === A.dept) && (!A.q || (r.e.name + r.e.nick + r.e.template).includes(A.q)));
+  const done = rows.filter(r => r.c.complete).length;
+  const reviewsNeed = rows.reduce((s, r) => s + 1 + (r.e.r2 ? 1 : 0), 0), reviewsDone = rows.reduce((s, r) => s + (r.rec1 ? 1 : 0) + (r.rec2 ? 1 : 0), 0);
+  const graded = rows.filter(r => r.c.complete), avg = graded.length ? round1(graded.reduce((s, r) => s + r.c.total, 0) / graded.length) : '—';
+  const st = (rec, need) => !need ? '<span class="muted">—</span>' : rec ? '<span class="pill done">已送出</span>' : '<span class="pill todo">未送出</span>';
+  $('#body').innerHTML = `
+  <div class="stats"><div class="stat"><span>評核送出</span><b>${reviewsDone} / ${reviewsNeed}</b></div><div class="stat"><span>可計算總分</span><b>${done} / ${rows.length}</b></div>
+    <div class="stat"><span>平均總分</span><b>${avg}</b></div><div class="stat"><span>業績KPI已匯入</span><b>${Object.keys(A.kpi).length}</b></div></div>
+  <div class="filters">${depts.map(x => `<button class="chip ${A.dept === x ? 'on' : ''}" data-dept="${esc(x)}">${esc(x)}</button>`).join('')}
+    <input id="q" placeholder="搜尋姓名／模板" value="${esc(A.q)}"><span style="flex:1"></span>
+    <button class="btn" id="csv" style="height:40px">匯出 CSV</button><button class="btn" id="prAll" style="height:40px">列印全部（PDF）</button>
+    <button class="btn" id="remind" style="height:40px">寄未填提醒</button></div>
+  <div class="tbl"><table class="t"><thead><tr><th>姓名</th><th>部門／院區</th><th>模板</th><th>第一評核</th><th>第二評核</th><th class="num">行為</th><th class="num">業績KPI</th><th class="num">加扣</th><th class="num">總分</th><th>等第</th></tr></thead>
+  <tbody>${list.map(r => `<tr class="click" data-emp="${esc(r.e.id)}"><td><b>${esc(r.e.name)}</b> <span class="muted">${esc(r.e.nick)}</span></td><td>${esc(r.e.dept)}<br><span class="muted">${esc(r.e.clinic)}</span></td><td>${esc(r.e.template)}</td>
+    <td>${esc(mgrName(r.e.r1))}<br>${st(r.rec1, true)}</td><td>${r.e.r2 ? esc(mgrName(r.e.r2)) + '<br>' : ''}${st(r.rec2, !!r.e.r2)}</td>
+    <td class="num">${r.c.behavior ?? '—'}</td><td class="num">${r.c.others.length ? (r.c.others.every(o => o.pts != null) ? round1(r.c.others.reduce((s, o) => s + o.pts, 0)) : '<span class="muted">未匯入</span>') : '—'}</td>
+    <td class="num">${r.rec1 ? (r.c.adj.net >= 0 ? '+' : '') + r.c.adj.net : '—'}</td><td class="num g">${r.c.total ?? '—'}</td><td class="g">${r.c.grade}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">沒有資料</td></tr>'}</tbody></table></div>`;
+  $('#body').querySelectorAll('[data-dept]').forEach(b => b.onclick = () => { A.dept = b.dataset.dept; tabSum(); });
+  $('#q').oninput = e => { A.q = e.target.value; const pos = e.target.selectionStart; tabSum(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); };
+  $('#body').querySelectorAll('[data-emp]').forEach(tr => tr.onclick = () => detail(tr.dataset.emp));
+  $('#csv').onclick = () => exportCsv(rows);
+  $('#prAll').onclick = () => printReports(list.filter(r => r.rec1));
+  $('#remind').onclick = async e => { if (!confirm('寄提醒信給所有還有未送出名單的主管？（信中不含分數）')) return; setBusy(e.target, true); const r = await api('remindUnfilled'); setBusy(e.target, false); toast(r.ok ? `已寄給 ${r.sent} 位主管` : r.error, r.ok ? '' : 'bad'); };
+}
+
+function reviewBlock(tpl, rec, title, ratio, withExtras) {
+  if (!rec) return `<h3>${title}</h3><div class="card muted">尚未送出</div>`;
+  const p = A.dec[rec.id];
+  if (!p) return `<h3>${title}</h3><div class="card muted">無法解密此筆資料</div>`;
+  const cats = behaviorItems(tpl);
+  const sum = behaviorScore(tpl, p);
+  return `<h3>${title}：${esc(rec.reviewerName)}（${ratio}%）<span class="muted" style="font-weight:400;font-size:12px">　送出 ${esc(rec.at)}</span></h3>
+  <div class="tbl"><table class="t"><thead><tr><th>大類</th><th>配分</th><th>等級</th><th class="num">原始分</th><th class="num">換算</th><th>評語</th></tr></thead><tbody>
+  ${cats.map((c, i) => { const x = p.cats[i] || {}; return `<tr><td>${esc(c.name)}</td><td>${c.w}</td><td>${x.level != null ? `<span class="pill" style="background:${BANDS[x.level].color};color:#fff">${BANDS[x.level].tag}</span>` : '—'}</td><td class="num">${x.score ?? '—'}</td><td class="num g">${x.score != null ? round1(x.score / 20 * c.w) : '—'}</td><td style="max-width:420px">${esc(x.comment) || '<span class="muted">—</span>'}</td></tr>`; }).join('')}
+  <tr><td colspan="4"><b>行為小計</b></td><td class="num g">${sum}</td><td></td></tr></tbody></table></div>
+  ${withExtras ? `<h3>自我期許及明年度規劃</h3><div class="cmt">${esc(p.self) || '—'}</div>
+    <h3>加扣分</h3>${[...p.bonus.map(x => ['+', x]), ...p.minus.map(x => ['−', x])].map(([s, x]) => `<div class="cmt"><b style="color:${s === '+' ? 'var(--ok)' : 'var(--bad)'}">${s}${x.pts}</b>　${esc(x.text)}</div>`).join('') || '<div class="muted">無</div>'}` : ''}
+  <button class="btn warn noprint" style="height:40px;margin-top:10px" data-ret="${esc(rec.id)}">退回此份（讓主管重填）</button>`;
+}
+
+function detail(empId) {
+  const r = rowOf(A.data.employees.find(e => e.id === empId));
+  const { e, tpl, c } = r;
+  const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+  m.innerHTML = `<div class="box detail" style="max-width:980px;margin:20px 0">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div><b style="font-size:20px">${esc(e.name)} ${esc(e.nick)}</b><div class="muted">${esc([e.dept, e.clinic, e.template, e.joined && '到職 ' + e.joined].filter(Boolean).join('・'))}</div></div>
+      <span><button class="btn" id="pr" style="height:40px">列印／PDF</button> <button class="btn" id="cl" style="height:40px">關閉</button></span></div>
+    <div class="summary"><div class="row"><span>行為（${e.r2 ? `第一 ${c.b1 ?? '—'} × ${e.p1}% ＋ 第二 ${c.b2 ?? '—'} × ${e.p2}%` : '單一評核'}）</span><b>${c.behavior ?? '—'}</b></div>
+      ${c.others.map(o => `<div class="row"><span>${esc(o.name)}（${o.w} 分，輸入 ${o.input ?? '未匯入'}）</span><b>${o.pts ?? '—'}</b></div>`).join('')}
+      <div class="row"><span>加扣分（加 ${c.adj.bonus}、扣 ${c.adj.minus}）</span><b>${c.adj.net >= 0 ? '+' : ''}${c.adj.net}</b></div>
+      <div class="row"><span>總分／等第${c.missing.length ? '（' + esc(c.missing.join('、')) + '）' : ''}</span><b class="big">${c.total ?? '—'}　${c.grade}</b></div></div>
+    ${reviewBlock(tpl, r.rec1, e.r2 ? '第一評核' : '評核', e.r2 ? e.p1 : 100, true)}
+    ${e.r2 ? reviewBlock(tpl, r.rec2, '第二評核', e.p2, false) : ''}</div>`;
+  document.body.appendChild(m);
+  $('#cl', m).onclick = () => m.remove();
+  $('#pr', m).onclick = () => printReports([r]);
+  m.querySelectorAll('[data-ret]').forEach(b => b.onclick = async () => {
+    if (!confirm('退回後，主管可以重新填寫並送出這一份。確定退回？')) return;
+    const x = await api('returnRecord', { id: b.dataset.ret }); if (!x.ok) return toast(x.error, 'bad');
+    toast('已退回，請通知主管重填'); m.remove(); loadData();
+  });
+}
+
+/* ===== 列印（給主管的 PDF） ===== */
+function printReports(rows) {
+  if (!rows.length) return toast('沒有可列印的資料');
+  const cy = A.data.cycle.name;
+  $('#printArea').innerHTML = rows.map(r => {
+    const { e, tpl, c } = r, p1 = r.rec1 && A.dec[r.rec1.id], p2 = r.rec2 && A.dec[r.rec2.id];
+    const cats = behaviorItems(tpl);
+    return `<div class="page" style="font-size:12px">
+      <div style="background:#0F1D33;color:#fff;padding:12px 16px;border-radius:8px"><div style="font-size:11px;color:#B8C7DE">欣莘醫美集團・${esc(cy)}</div><b style="font-size:18px">${esc(e.name)} ${esc(e.nick)}</b>　${esc([e.dept, e.clinic, e.template].filter(Boolean).join('・'))}</div>
+      <table class="t" style="margin-top:10px"><thead><tr><th>大類</th><th>配分</th><th>${e.r2 ? '第一評核' : '等級'}</th>${e.r2 ? '<th>第二評核</th>' : ''}<th class="num">得分</th></tr></thead><tbody>
+      ${cats.map((ct, i) => { const a = p1?.cats[i], b = p2?.cats[i]; const f = x => x && x.level != null ? `${BANDS[x.level].tag.split(' ')[0]} ${x.score}` : '—';
+        const pts = a && a.score != null ? (e.r2 ? (b && b.score != null ? round1((a.score * e.p1 + b.score * e.p2) / (e.p1 + e.p2) / 20 * ct.w) : '—') : round1(a.score / 20 * ct.w)) : '—';
+        return `<tr><td>${esc(ct.name)}${a?.comment ? `<div class="muted" style="margin-top:2px">${esc(a.comment)}</div>` : ''}${b?.comment ? `<div class="muted">（第二）${esc(b.comment)}</div>` : ''}</td><td>${ct.w}</td><td>${f(a)}</td>${e.r2 ? `<td>${f(b)}</td>` : ''}<td class="num"><b>${pts}</b></td></tr>`; }).join('')}
+      <tr><td colspan="${e.r2 ? 4 : 3}"><b>行為分數</b></td><td class="num"><b>${c.behavior ?? '—'}</b></td></tr>
+      ${c.others.map(o => `<tr><td colspan="${e.r2 ? 4 : 3}">${esc(o.name)}（${o.w} 分）</td><td class="num">${o.pts ?? '—'}</td></tr>`).join('')}
+      <tr><td colspan="${e.r2 ? 4 : 3}">加扣分</td><td class="num">${c.adj.net >= 0 ? '+' : ''}${c.adj.net}</td></tr>
+      <tr><td colspan="${e.r2 ? 4 : 3}"><b>總分／等第</b></td><td class="num"><b style="font-size:16px">${c.total ?? '—'} ${c.grade}</b></td></tr></tbody></table>
+      ${p1 ? `<div style="margin-top:10px"><b>工作優異加分</b>${p1.bonus.length ? p1.bonus.map(x => `<div>+${x.pts}　${esc(x.text)}</div>`).join('') : '<div class="muted">無</div>'}
+        <b style="display:block;margin-top:6px">工作失誤扣分</b>${p1.minus.length ? p1.minus.map(x => `<div>−${x.pts}　${esc(x.text)}</div>`).join('') : '<div class="muted">無</div>'}
+        <b style="display:block;margin-top:6px">自我期許及明年度規劃</b><div style="white-space:pre-wrap">${esc(p1.self)}</div></div>` : ''}
+      <div style="display:flex;gap:40px;margin-top:28px"><div>員工簽名：＿＿＿＿＿＿</div><div>主管簽名：＿＿＿＿＿＿</div><div>人資：＿＿＿＿＿＿</div></div></div>`;
+  }).join('');
+  setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50);
+}
+
+function exportCsv(rows) {
+  if (!confirm('CSV 會是未加密的檔案，下載後請存在只有你能開的地方，不要上傳到公司共用雲端。確定下載？')) return;
+  const maxCats = Math.max(0, ...rows.map(r => behaviorItems(r.tpl).length));
+  const head = ['員工編號', '姓名', '綽號', '部門', '院區', '模板', '第一評核人', '第一比例', '第二評核人', '第二比例', '第一行為', '第二行為', '行為合併', '業績KPI', '加分', '扣分', '總分', '等第'];
+  for (let i = 1; i <= maxCats; i++) head.push(`大類${i}`, `大類${i}第一`, `大類${i}第一評語`, `大類${i}第二`, `大類${i}第二評語`);
+  head.push('自我期許', '加分項目', '扣分項目');
+  const lines = [head];
+  rows.forEach(r => {
+    const { e, c } = r, p1 = r.rec1 && A.dec[r.rec1.id], p2 = r.rec2 && A.dec[r.rec2.id];
+    const row = [e.id, e.name, e.nick, e.dept, e.clinic, e.template, mgrName(e.r1), e.r2 ? e.p1 : 100, e.r2 ? mgrName(e.r2) : '', e.r2 ? e.p2 : '', c.b1 ?? '', c.b2 ?? '', c.behavior ?? '',
+      c.others.length && c.others.every(o => o.pts != null) ? round1(c.others.reduce((s, o) => s + o.pts, 0)) : '', c.adj.bonus, c.adj.minus, c.total ?? '', c.complete ? c.grade : ''];
+    const cats = behaviorItems(r.tpl);
+    for (let i = 0; i < maxCats; i++) { const a = p1?.cats[i], b = p2?.cats[i], f = x => x && x.level != null ? `${BANDS[x.level].tag.split(' ')[0]}${x.score}` : '';
+      row.push(cats[i]?.name || '', f(a), a?.comment || '', f(b), b?.comment || ''); }
+    row.push(p1?.self || '', (p1?.bonus || []).map(x => `+${x.pts} ${x.text}`).join('；'), (p1?.minus || []).map(x => `-${x.pts} ${x.text}`).join('；'));
+    lines.push(row);
+  });
+  const csv = '﻿' + lines.map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${A.data.cycle.name}_考核結果.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ===== 業績／KPI ===== */
+function tabKpi() {
+  const emps = A.data.employees.filter(e => otherItems(A.data.bank[e.template]).length);
+  const show = emps.filter(e => A.dept === '全部' || e.dept === A.dept);
+  const depts = ['全部', ...new Set(emps.map(e => e.dept).filter(Boolean))];
+  $('#body').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">
+    「達成率」項目輸入百分比數字（例：92.5），系統依 &lt;75% 5、75% 6、80% 7、85% 8、90% 9、95% 以上 10 換算；「分數」項目直接輸入得分（例：退費控管 4）。<br>儲存時在這台電腦加密後才送出，試算表只會看到亂碼。也可以從 Excel 複製「員工編號＋各項數字」整欄貼到下方批次匯入。</div>
+  <div class="filters">${depts.map(x => `<button class="chip ${A.dept === x ? 'on' : ''}" data-dept="${esc(x)}">${esc(x)}</button>`).join('')}<span style="flex:1"></span><button class="btn" id="bulk" style="height:40px">批次貼上</button><button class="btn primary" id="saveAll" style="height:40px">儲存有變更的</button></div>
+  ${show.map(e => { const items = otherItems(A.data.bank[e.template]), cur = A.kpi[e.id] || {};
+    return `<div class="card" data-k="${esc(e.id)}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}</span></b>
+      <span class="muted">${A.data.kpi.find(k => k.empId === e.id)?.at ? '上次更新 ' + esc(A.data.kpi.find(k => k.empId === e.id).at) : '尚未匯入'}</span></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:10px">
+      ${items.map(it => `<label style="font-size:12px;color:var(--mute)">${esc(it.name)}（${it.w} 分・${esc(it.conv || '分數')}）<input class="input" style="height:42px;margin-top:4px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(cur[it.name] ?? '')}" placeholder="${it.conv === '達成率' ? '達成率 %' : '0–' + it.w}"><span class="pv" style="font-size:12px;color:var(--navy)">${(() => { const p = otherPoints(it, cur[it.name]); return p == null ? '' : '→ ' + p + ' 分'; })()}</span></label>`).join('')}</div></div>`; }).join('') || '<div class="card muted">目前沒有需要業績／KPI 的模板</div>'}`;
+  $('#body').querySelectorAll('[data-dept]').forEach(b => b.onclick = () => { A.dept = b.dataset.dept; tabKpi(); });
+  $('#body').querySelectorAll('[data-k] input').forEach(inp => inp.oninput = () => {
+    const e = A.data.employees.find(x => x.id === inp.closest('[data-k]').dataset.k), it = otherItems(A.data.bank[e.template]).find(i => i.name === inp.dataset.item);
+    const p = otherPoints(it, inp.value.trim()); inp.nextElementSibling.textContent = p == null ? '' : '→ ' + p + ' 分'; inp.closest('[data-k]').dataset.dirty = '1';
+  });
+  $('#saveAll').onclick = async ev => {
+    const cards = [...$('#body').querySelectorAll('[data-k][data-dirty]')]; if (!cards.length) return toast('沒有變更');
+    setBusy(ev.target, true, `儲存中 0/${cards.length}`); let ok = 0;
+    for (const card of cards) {
+      const id = card.dataset.k, e = A.data.employees.find(x => x.id === id), obj = {};
+      card.querySelectorAll('input').forEach(i => { if (i.value.trim() !== '') obj[i.dataset.item] = Number(i.value.trim()); });
+      const r = await api('saveKpi', { empId: id, empName: e.name, payload: await encryptFor(A.data.publicKey, obj) });
+      if (r.ok) { ok++; A.kpi[id] = obj; delete card.dataset.dirty; } else toast(e.name + '：' + r.error, 'bad');
+      ev.target.textContent = `儲存中 ${ok}/${cards.length}`;
+    }
+    setBusy(ev.target, false); toast(`已儲存 ${ok} 位`); const r = await api('adminData'); if (r.ok) A.data = r;
+  };
+  $('#bulk').onclick = bulkModal;
+}
+
+function bulkModal() {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box" style="max-width:640px"><b>批次貼上業績／KPI</b>
+    <p class="muted" style="line-height:1.7">從 Excel 複製含標題列的範圍貼上。第一欄是「員工編號」，其他欄標題要跟題庫的項目名稱一樣（例：年度業績達成率、KPI）。空白格不會覆蓋。</p>
+    <textarea id="bt" class="input" rows="8" placeholder="員工編號	年度業績達成率	KPI&#10;A001	92.5	16"></textarea>
+    <div id="bp" class="muted" style="margin:8px 0"></div>
+    <div class="actions"><button class="btn" id="bc">取消</button><button class="btn primary" id="bs">套用到畫面</button></div></div>`;
+  document.body.appendChild(m);
+  $('#bc', m).onclick = () => m.remove();
+  $('#bs', m).onclick = () => {
+    const rows = $('#bt', m).value.trim().split(/\r?\n/).map(l => l.split('\t').map(x => x.trim()));
+    if (rows.length < 2) return toast('至少要有標題列和一列資料', 'bad');
+    const head = rows[0]; let n = 0, miss = [];
+    A.dept = '全部'; tabKpi();
+    rows.slice(1).forEach(r => {
+      const card = $(`#body [data-k="${CSS.escape(r[0])}"]`); if (!card) { miss.push(r[0]); return; }
+      head.slice(1).forEach((h, j) => { const inp = card.querySelector(`input[data-item="${CSS.escape(h)}"]`); if (inp && r[j + 1] !== '' && r[j + 1] != null) { inp.value = r[j + 1].replace('%', ''); inp.dispatchEvent(new Event('input')); } });
+      n++;
+    });
+    m.remove(); toast(`已帶入 ${n} 位${miss.length ? `，找不到：${miss.join('、')}` : ''}，確認後按「儲存有變更的」`);
+  };
+}
+
+/* ===== 練習 ===== */
+function tabPrac() {
+  const s = A.data.settings, on = String(s['練習模式'] || '關閉') === '開放', all = String(s['練習對象'] || '指定') === '全部';
+  const mgrs = A.data.managers.filter(m => m.active);
+  $('#body').innerHTML = `<div class="card"><b style="font-size:16px">練習模式設定</b>
+    <p class="muted">正式考核開放後，練習模式會自動關閉。練習分數不會被記錄，你只會看到是否完成。</p>
+    <div class="kv"><label>練習模式</label><span><button class="chip ${on ? 'on' : ''}" data-pm="開放">開放</button> <button class="chip ${!on ? 'on' : ''}" data-pm="關閉">關閉</button></span>
+      <label>開放對象</label><span><button class="chip ${all ? 'on' : ''}" data-pt="全部">全部主管</button> <button class="chip ${!all ? 'on' : ''}" data-pt="指定">指定主管（下方勾選）</button></span>
+      <label for="ps">開始</label><input id="ps" class="input" style="height:42px" value="${esc(fmtSet(s['練習開始']))}" placeholder="2026/12/01 00:00">
+      <label for="pe">結束</label><input id="pe" class="input" style="height:42px" value="${esc(fmtSet(s['練習結束']))}" placeholder="2026/12/14 23:59"></div>
+    <button class="btn primary" id="psave" style="margin-top:12px">儲存練習設定</button></div>
+  <div class="tbl"><table class="t"><thead><tr><th>主管</th><th>職稱</th><th>開放練習</th><th>完成狀態</th><th></th></tr></thead><tbody>
+  ${mgrs.map(m => { const p = A.data.practice.find(x => x.email === m.email); return `<tr><td><b>${esc(m.name)}</b><br><span class="muted">${esc(m.email)}</span></td><td>${esc(m.title)}</td>
+    <td><label><input type="checkbox" data-pf="${esc(m.email)}" ${m.practice ? 'checked' : ''} ${all ? 'disabled' : ''}> ${all ? '（全部開放中）' : ''}</label></td>
+    <td>${p ? `<span class="pill done">已完成 ${p.times} 次</span><br><span class="muted">${esc(p.at)}</span>` : '<span class="pill todo">未練習</span>'}</td>
+    <td><button class="btn" style="height:36px" data-rp="${esc(m.email)}">寄通知</button></td></tr>`; }).join('')}</tbody></table></div>`;
+  let pm = on ? '開放' : '關閉', pt = all ? '全部' : '指定';
+  $('#body').querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { pm = b.dataset.pm; $('#body').querySelectorAll('[data-pm]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#body').querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { pt = b.dataset.pt; $('#body').querySelectorAll('[data-pt]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#psave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '練習模式': pm, '練習對象': pt, '練習開始': $('#ps').value.trim(), '練習結束': $('#pe').value.trim() } }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); A.data.settings = r.settings; A.data.cycle = r.cycle; toast('已儲存'); tabPrac(); };
+  $('#body').querySelectorAll('[data-pf]').forEach(cb => cb.onchange = async () => { const r = await api('setPracticeFor', { email: cb.dataset.pf, on: cb.checked }); if (!r.ok) { cb.checked = !cb.checked; return toast(r.error, 'bad'); } A.data.managers.find(m => m.email === cb.dataset.pf).practice = cb.checked; toast('已更新'); });
+  $('#body').querySelectorAll('[data-rp]').forEach(b => b.onclick = async () => { setBusy(b, true); const r = await api('remindPractice', { email: b.dataset.rp }); setBusy(b, false); toast(r.ok ? '已寄出' : r.error, r.ok ? '' : 'bad'); });
+}
+
+/* ===== 題目建議 ===== */
+function tabFb() {
+  const fb = A.data.feedback.slice().reverse();
+  const opts = ['未處理', '已修改題庫', '維持原題'];
+  $('#body').innerHTML = `<p class="muted">主管在練習模式按「對這題有建議」送來的意見。改題庫請直接改試算表的「題庫」分頁。</p>
+  <div class="tbl"><table class="t"><thead><tr><th>時間</th><th>主管</th><th>模板／大類</th><th>建議</th><th>處理</th></tr></thead><tbody>
+  ${fb.map(f => `<tr><td class="muted">${esc(f.at)}</td><td>${esc(f.name)}</td><td>${esc(f.template)}<br><b>${esc(f.category)}</b></td><td style="max-width:460px;white-space:pre-wrap">${esc(f.text)}</td>
+    <td><select data-row="${f.row}" style="height:36px;border-radius:8px;border:1px solid #D4D2CC">${opts.map(o => `<option ${f.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="5" class="muted">目前沒有建議</td></tr>'}</tbody></table></div>`;
+  $('#body').querySelectorAll('[data-row]').forEach(s => s.onchange = async () => { const r = await api('setFeedbackStatus', { row: s.dataset.row, status: s.value }); if (!r.ok) return toast(r.error, 'bad'); A.data.feedback.find(f => f.row == s.dataset.row).status = s.value; toast('已更新'); });
+}
+
+/* ===== 設定 ===== */
+function fmtSet(v) {
+  if (!v) return ''; const d = new Date(v);
+  if (typeof v === 'string' && /^\d{4}\/\d/.test(v)) return v;
+  if (isNaN(d)) return String(v);
+  const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function tabSet() {
+  const s = A.data.settings, pr = String(s['主管送出前可列印'] || '否') === '是';
+  $('#body').innerHTML = `<div class="card"><b style="font-size:16px">考核期間</b>
+    <div class="kv" style="margin-top:12px"><label for="sn">考核名稱</label><input id="sn" class="input" style="height:42px" value="${esc(s['考核名稱'] || '')}">
+    <label for="ss">開放開始</label><input id="ss" class="input" style="height:42px" value="${esc(fmtSet(s['開放開始']))}" placeholder="2026/12/15 00:00">
+    <label for="se">截止</label><input id="se" class="input" style="height:42px" value="${esc(fmtSet(s['截止']))}" placeholder="2026/12/31 23:59">
+    <label>主管送出前可列印</label><span><button class="chip ${pr ? 'on' : ''}" data-pp="是">可以</button> <button class="chip ${!pr ? 'on' : ''}" data-pp="否">不行</button></span></div>
+    <p class="muted" style="line-height:1.7">主管送出後就看不到內容（只有你能解密），所以要給主管的 PDF 請在「考核總表」點員工→列印／PDF。</p>
+    <button class="btn primary" id="ssave">儲存</button></div>
+  <div class="card"><b style="font-size:16px">名單與題庫</b><p class="muted" style="line-height:1.7">員工名單、評核人、比例、主管名單、題庫都直接在試算表裡改，改完回這裡按「重新整理」即可。<br>
+    目前：員工 ${A.data.employees.length} 位・主管 ${A.data.managers.length} 位・模板 ${Object.keys(A.data.bank).length} 種</p></div>
+  <div class="card"><b style="font-size:16px">安全提醒</b><ul class="muted" style="line-height:1.9;padding-left:20px;margin:6px 0">
+    <li>解密密碼只有你知道，系統沒有存，忘記就無法救回</li><li>公司帳號請改密碼、開兩步驟驗證、登出其他裝置</li>
+    <li>匯出的 CSV、PDF 是未加密檔案，請存在只有你能開的地方</li><li>「存取紀錄」分頁記錄每次登入、解鎖、退回</li></ul></div>`;
+  let pp = pr ? '是' : '否';
+  $('#body').querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { pp = b.dataset.pp; $('#body').querySelectorAll('[data-pp]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#ssave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '考核名稱': $('#sn').value.trim(), '開放開始': $('#ss').value.trim(), '截止': $('#se').value.trim(), '主管送出前可列印': pp } }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); A.data.settings = r.settings; A.data.cycle = r.cycle; toast('已儲存'); render(); };
+}
+
+/* ===== 啟動 ===== */
+window.addEventListener('pagehide', () => { A.key = null; A.dec = {}; A.kpi = {}; });
+if (!window.crypto || !crypto.subtle) app.innerHTML = '<div class="wrap"><div class="card">此瀏覽器不支援加密功能，請改用 Chrome 最新版。</div></div>';
+else if (sessionStorage.getItem('xs_token')) loadData(); else viewLogin();
+</script>
+</body>
+</html>

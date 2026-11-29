@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>欣莘醫美集團｜考核系統</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="wm" class="watermark hidden"></div>
+<div id="app"></div>
+<script src="common.js"></script>
+<script>
+const S = { email: sessionStorage.getItem('xs_email') || '', home: null, cur: null };
+const app = document.getElementById('app');
+
+/* ========== 登入 ========== */
+function viewLogin() {
+  document.getElementById('wm').classList.add('hidden');
+  app.innerHTML = `
+  <div class="topbar"><div class="brand">欣莘醫美集團</div><h1>考核系統</h1><div class="sub">主管登入</div></div>
+  <div class="wrap center" style="max-width:440px">
+    <div class="card">
+      <label class="muted" for="em">主管 Email</label>
+      <input id="em" class="input" type="email" autocomplete="email" value="${esc(S.email)}" style="margin:6px 0 12px">
+      <button id="send" class="btn block">寄送驗證碼</button>
+      <div id="step2" class="hidden" style="margin-top:16px">
+        <div class="muted" id="sentMsg" style="margin-bottom:8px"></div>
+        <label class="muted" for="code">驗證碼</label>
+        <input id="code" class="input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="margin:6px 0 12px;letter-spacing:6px;font-size:20px">
+        <button id="login" class="btn primary block">登入</button>
+      </div>
+    </div>
+    <p class="note">只有人資登記的主管 Email 可以登入</p>
+  </div>`;
+  $('#send').onclick = async (ev) => {
+    const email = $('#em').value.trim();
+    if (!email) return toast('請輸入 Email', 'bad');
+    setBusy(ev.target, true, '寄送中…');
+    const r = await api('requestOtp', { email });
+    setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    S.email = email.toLowerCase(); sessionStorage.setItem('xs_email', S.email);
+    $('#sentMsg').textContent = r.message; $('#step2').classList.remove('hidden'); $('#code').focus();
+  };
+  $('#login').onclick = async (ev) => {
+    setBusy(ev.target, true, '驗證中…');
+    const r = await api('verifyOtp', { email: $('#em').value.trim(), code: $('#code').value.trim() });
+    setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    sessionStorage.setItem('xs_token', r.token);
+    if (r.role === 'admin' && !r.isManager) { location.href = 'admin.html'; return; }
+    loadHome();
+  };
+}
+
+/* ========== 首頁 ========== */
+async function loadHome() {
+  app.innerHTML = `<div class="wrap center"><p class="muted" style="text-align:center">載入中…</p></div>`;
+  const r = await api('getHome');
+  if (!r.ok) { toast(r.error, 'bad'); return viewLogin(); }
+  S.home = r; viewHome();
+}
+function draftKey(empId, role) { return `xs_d_${S.home.cycle.name}_${S.email}_${empId}_${role}`; }
+function getDraft(empId, role) { try { return JSON.parse(localStorage.getItem(draftKey(empId, role)) || 'null'); } catch (e) { return null; } }
+
+function viewHome() {
+  document.getElementById('wm').classList.add('hidden');
+  const h = S.home, c = h.cycle;
+  const list = h.assignments;
+  const first = list.filter(a => a.role === 1), second = list.filter(a => a.role === 2);
+  const done = list.filter(a => a.status === '已送出').length;
+  const pct = list.length ? Math.round(done / list.length * 100) : 0;
+  const statusPill = (a) => {
+    if (a.status === '已送出') return '<span class="pill done">已送出</span>';
+    if (a.status === '已退回') return '<span class="pill back">已退回・請修改</span>';
+    const d = getDraft(a.empId, a.role);
+    if (d) return '<span class="pill draft">暫存中</span>';
+    return '<span class="pill todo">未填寫</span>';
+  };
+  const row = (a) => `<button class="person" data-k="${esc(a.empId)}#${a.role}" ${a.status === '已送出' || !c.isOpen ? 'aria-disabled="true"' : ''}>
+      <span style="flex:1"><span class="nm">${esc(a.name)}${a.nick ? ' ' + esc(a.nick) : ''}</span><br><span class="meta">${esc([a.clinic, a.template].filter(Boolean).join('・'))}</span></span>
+      <span class="pill ratio">${a.single ? '100%' : a.ratio + '%'}</span>${statusPill(a)}</button>`;
+  const notOpen = !c.isOpen ? `<div class="card" style="border:1px solid var(--line)"><b>${c.beforeStart ? '正式考核尚未開放' : '正式考核已截止'}</b><div class="muted">填寫期間：${esc(c.start)} – ${esc(c.end)}</div></div>` : '';
+  app.innerHTML = `
+  <div class="topbar">
+    <div class="brand">欣莘醫美集團・${esc(c.name)}</div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h1>${esc(h.name)}，您好</h1><button id="out" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">登出</button></div>
+    <div class="sub">填寫期間 ${esc(c.start)} – ${esc(c.end)}・已送出 ${done} / ${list.length}</div>
+    <div style="height:8px;background:#2B3A52;border-radius:4px;margin-top:10px;overflow:hidden"><div style="width:${pct}%;height:8px;background:#fff"></div></div>
+  </div>
+  <div class="wrap">
+    ${h.isAdmin ? '<a class="btn block" href="admin.html" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-bottom:12px">前往人資後台</a>' : ''}
+    ${h.practiceOpen ? `<button id="prac" class="person" style="border:2px dashed var(--warn)"><span style="flex:1"><span class="nm" style="color:var(--warn)">練習版（不列入正式考核）</span><br><span class="meta">用虛擬員工試填一次，熟悉評分方式</span></span><span class="pill draft">開始練習</span></button>` : ''}
+    ${notOpen}
+    ${first.length ? `<div class="section-title"><b>您是第一評核人</b><span class="muted">填行為分數＋自我期許＋加扣分</span></div><div class="grid2">${first.map(row).join('')}</div>` : ''}
+    ${second.length ? `<div class="section-title"><b>您是第二評核人</b><span class="muted">只填行為分數</span></div><div class="grid2">${second.map(row).join('')}</div>` : ''}
+    ${!list.length ? '<div class="card muted">目前沒有指派給您的評核對象。如有疑問請聯繫人資。</div>' : ''}
+    <p class="note">兩位評核人各評各的，看不到對方分數。送出後即鎖定，需修改請聯繫人資。</p>
+  </div>`;
+  $('#out').onclick = () => { sessionStorage.removeItem('xs_token'); viewLogin(); };
+  if ($('#prac')) $('#prac').onclick = loadPractice;
+  app.querySelectorAll('.person[data-k]').forEach(b => b.onclick = () => {
+    if (b.getAttribute('aria-disabled')) return toast(c.isOpen ? '已送出，需修改請聯繫人資' : '目前不在填寫期間');
+    const [id, role] = b.dataset.k.split('#');
+    const a = list.find(x => x.empId === id && x.role === Number(role));
+    openForm({ mode: 'real', a, tpl: h.templates[a.template] });
+  });
+}
+
+/* ========== 練習 ========== */
+async function loadPractice() {
+  app.innerHTML = `<div class="wrap center"><p class="muted" style="text-align:center">載入練習內容…</p></div>`;
+  const r = await api('getPractice');
+  if (!r.ok) { toast(r.error, 'bad'); return viewHome(); }
+  const letters = 'ABCDEFGH';
+  const items = r.items.map((it, i) => ({ empId: 'P' + i, name: '練習員工 ' + letters[i], nick: '', clinic: '', template: it.template, role: it.role, ratio: it.ratio, single: it.single, generic: it.generic }));
+  S.practice = { items, templates: r.templates };
+  app.innerHTML = `
+  <div class="practice-bar"><b>練習模式・不列入正式考核</b><span>練習員工為虛擬人物，分數不會被記錄</span></div>
+  <div class="wrap">
+    <div class="section-title"><b>選擇練習對象</b><span class="muted">依您實際會評的職務安排</span></div>
+    ${items.map((a, i) => `<button class="person" data-i="${i}"><span style="flex:1"><span class="nm">${esc(a.name)}</span><br><span class="meta">${esc(a.template)}・${a.role === 1 ? (a.single ? '單一評核 100%' : '第一評核 ' + a.ratio + '%') : '第二評核 ' + a.ratio + '%'}${a.generic ? '（通用示範）' : ''}</span></span><span class="pill draft">練習</span></button>`).join('')}
+    <button id="back" class="btn block" style="margin-top:12px">返回</button>
+  </div>`;
+  document.getElementById('wm').classList.remove('hidden');
+  $('#back').onclick = viewHome;
+  app.querySelectorAll('.person[data-i]').forEach(b => b.onclick = () => {
+    const a = items[Number(b.dataset.i)];
+    openForm({ mode: 'practice', a, tpl: r.templates[a.template] });
+  });
+}
+
+/* ========== 填寫表單 ========== */
+function openForm(cur) {
+  const cats = behaviorItems(cur.tpl);
+  const saved = cur.mode === 'real' ? getDraft(cur.a.empId, cur.a.role) : null;
+  cur.data = saved || { cats: cats.map(c => ({ name: c.name, level: null, score: null, comment: '' })), self: '', bonus: [], minus: [] };
+  cur.open = 0;
+  S.cur = cur;
+  renderForm();
+  window.scrollTo(0, 0);
+}
+
+function renderForm() {
+  const cur = S.cur, a = cur.a, d = cur.data, cats = behaviorItems(cur.tpl), isP = cur.mode === 'practice';
+  const first = a.role === 1;
+  document.getElementById('wm').classList.toggle('hidden', !isP);
+  const roleTxt = a.role === 1 ? (a.single ? '單一評核人 100%' : '第一評核人 ' + a.ratio + '%') : '第二評核人 ' + a.ratio + '%';
+  let beh = 0, done = 0;
+  const catHtml = cats.map((c, i) => {
+    const x = d.cats[i] || {};
+    const has = x.level != null, sc = x.score;
+    if (sc != null) { beh += sc / 20 * c.w; done++; }
+    const need = has && BANDS[x.level].need;
+    const open = cur.open === i;
+    return `<div class="cat" id="cat${i}">
+      <button class="cat-head" data-open="${i}"><span class="t">${esc(c.name)}（${c.w} 分）</span>
+        <span class="s">${has ? BANDS[x.level].tag + (sc != null ? '・' + sc + '/20' : '・未給分') : '尚未評核'}</span>
+        <span class="g">${sc != null ? round1(sc / 20 * c.w) : '—'}</span><span aria-hidden="true">${open ? '▴' : '▾'}</span></button>
+      ${open ? `<div class="cat-body">
+        <div class="focus">評估重點：${esc(c.focus)}</div>
+        <div class="levels">${BANDS.map((b, li) => `<button class="lv ${x.level === li ? 'on' : ''}" data-lv="${i}:${li}" aria-pressed="${x.level === li}">
+          <span class="tag" style="background:${b.color}">${b.tag}</span><span class="d">${esc(c.lv[li])}</span><span class="r">${b.lo}–${b.hi}</span></button>`).join('')}</div>
+        ${has ? `<div class="scores">${Array.from({ length: BANDS[x.level].hi - BANDS[x.level].lo + 1 }, (_, k) => BANDS[x.level].lo + k).map(n => `<button class="sc ${sc === n ? 'on' : ''}" data-sc="${i}:${n}" aria-label="${n} 分">${n}</button>`).join('')}</div>
+          <div class="conv">${sc != null ? `換算：${sc} ÷ 20 × ${c.w} ＝ ${round1(sc / 20 * c.w)} 分` : '請在區間內給分'}</div>` : ''}
+        <label class="cmt-label ${need ? 'req' : ''}" for="cm${i}">${need ? (x.level === 0 ? '評語（必填：請寫具體表現）' : '評語（必填：請寫理由）') : '評語（選填）'}</label>
+        <textarea id="cm${i}" class="input" rows="2" data-cm="${i}" placeholder="例：尖峰時段控場穩定，主動支援板橋">${esc(x.comment || '')}</textarea>
+        ${isP ? `<button class="btn warn" style="height:40px;margin-top:8px;border-radius:20px" data-fb="${i}">對這題有建議</button>` : ''}
+      </div>` : ''}
+    </div>`;
+  }).join('');
+
+  const adjBlock = (key, title, sign, color) => {
+    const arr = d[key], sum = arr.reduce((s, x) => s + (Number(x.pts) || 0), 0);
+    return `<div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:16px">${title}</b><span class="muted">合計 <b style="color:${color}">${sum ? sign + sum : 0}</b> / 上限 ${sign}${ADJ_CAP}</span></div>
+      <div class="warnbox">此分數將直接${sign === '+' ? '加入' : '從'}考核總分${sign === '+' ? '' : '扣除'}，影響考核結果，請謹慎填寫。每項 ${sign}1～${sign}5 分。</div>
+      ${arr.map((x, k) => `<div class="adj-row"><label class="muted" for="${key}${k}">${sign === '+' ? '優異' : '失誤'}項目 ${k + 1}</label>
+        <input id="${key}${k}" class="input" data-adjt="${key}:${k}" value="${esc(x.text)}" placeholder="具體事項" style="margin-top:6px">
+        <div class="stepper"><span style="flex:1" class="muted">分數</span>
+          <button data-adj="${key}:${k}:-1" aria-label="減 1">−</button><span class="v" style="color:${color}">${sign}${x.pts}</span><button data-adj="${key}:${k}:1" aria-label="加 1">+</button>
+          <button data-adjdel="${key}:${k}" aria-label="刪除" style="width:auto;padding:0 12px;font-size:13px">刪除</button></div></div>`).join('')}
+      ${sum < ADJ_CAP ? `<button class="btn block" style="border-style:dashed" data-adjadd="${key}">＋ 新增${sign === '+' ? '加分' : '扣分'}項目</button>` : ''}
+    </div>`;
+  };
+  const adj = adjOf(d);
+  const total = round1(beh + (first ? adj.net : 0));
+  const errs = validate(cur);
+  app.innerHTML = `
+  ${isP ? '<div class="practice-bar"><b>練習模式・不列入正式考核</b><span>練習員工為虛擬人物，分數不會被記錄</span></div>' : ''}
+  <div class="topbar noprint" style="padding:12px 16px;display:flex;align-items:center;gap:8px;background:#fff;color:var(--ink);border-bottom:1px solid var(--line)">
+    <button id="back" class="btn" style="height:40px;border:0;padding:0 6px">‹ 名單</button><b style="flex:1;text-align:center;margin-right:60px">${esc(isP ? '練習' : S.home.cycle.name)}</b></div>
+  <div class="wrap" style="position:relative;z-index:1">
+    <div class="card info">
+      <div><span>員工</span><b>${esc(a.name)}${a.nick ? ' ' + esc(a.nick) : ''}</b></div>
+      <div><span>職務模板</span><b>${esc(a.template)}</b></div>
+      <div><span>院區</span><b>${esc(a.clinic || '—')}</b></div>
+      <div><span>您的角色</span><b style="color:var(--navy)">${roleTxt}</b></div>
+    </div>
+    <div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.7">每一大類先<b>選最符合的等級描述</b>，再在區間內給分（0–20），系統自動換算成配分。選 A、D、E 時評語必填。</div>
+    ${catHtml}
+    ${first ? `<div class="card"><label for="self" style="font-weight:700;font-size:16px">自我期許及明年度規劃（必填）</label><div class="muted" style="margin:4px 0 8px">請於面談後，依員工所述代為填寫</div><textarea id="self" class="input" rows="4">${esc(d.self || '')}</textarea></div>
+      ${adjBlock('bonus', '工作優異加分', '+', 'var(--ok)')}${adjBlock('minus', '工作失誤扣分', '−', 'var(--bad)')}` : '<div class="card muted">您是第二評核人：只需填寫行為分數。自我期許與加扣分由第一評核人填寫。</div>'}
+    <div class="summary">
+      <div class="row"><span>已評大類</span><b>${done} / ${cats.length}</b></div>
+      <div class="row"><span>您給的行為分數（滿分 ${cats.reduce((s, c) => s + c.w, 0)}）</span><b>${round1(beh)}</b></div>
+      ${first ? `<div class="row"><span>加扣分</span><b>${adj.net >= 0 ? '+' : ''}${adj.net}</b></div>` : ''}
+      <div class="row"><span>${otherItems(cur.tpl).length || !a.single ? '最終總分由系統合併業績、KPI 與其他評核人後計算' : '預估總分'}</span><b class="big">${otherItems(cur.tpl).length || !a.single ? '' : total}</b></div>
+    </div>
+    <div class="actions noprint">
+      ${isP ? '' : '<button id="save" class="btn">暫存</button>'}
+      <button id="submit" class="btn ${isP ? 'warn ' : ''}primary" ${errs.length ? 'disabled' : ''}>${isP ? '送出練習' : '確認送出'}</button>
+    </div>
+    ${!isP && S.home.cycle.allowPrint ? '<button id="print" class="btn block noprint" style="margin-top:10px">列印／存成 PDF（自留）</button>' : ''}
+    <p class="note ${errs.length ? 'bad' : ''}">${errs.length ? esc(errs[0]) + (errs.length > 1 ? `（還有 ${errs.length - 1} 項）` : '') : (isP ? '練習送出後會說明計分方式，可重複練習' : '送出後即鎖定，無法再修改')}</p>
+  </div>`;
+  bindForm();
+}
+
+function validate(cur) {
+  const d = cur.data, cats = behaviorItems(cur.tpl), errs = [];
+  cats.forEach((c, i) => {
+    const x = d.cats[i] || {};
+    if (x.level == null) errs.push(`「${c.name}」尚未選擇等級`);
+    else if (x.score == null) errs.push(`「${c.name}」尚未給分`);
+    else if (BANDS[x.level].need && !String(x.comment || '').trim()) errs.push(`「${c.name}」選了 ${BANDS[x.level].tag}，評語必填`);
+  });
+  if (cur.a.role === 1) {
+    if (!String(d.self || '').trim()) errs.push('自我期許尚未填寫');
+    ['bonus', 'minus'].forEach(k => d[k].forEach((x, i) => { if (!String(x.text || '').trim()) errs.push(`${k === 'bonus' ? '加分' : '扣分'}項目 ${i + 1} 尚未填寫內容`); }));
+  }
+  return errs;
+}
+
+function persist() {
+  const cur = S.cur;
+  if (cur.mode !== 'real') return;
+  localStorage.setItem(draftKey(cur.a.empId, cur.a.role), JSON.stringify(cur.data));
+}
+
+function bindForm() {
+  const cur = S.cur, d = cur.data;
+  $('#back').onclick = () => { persist(); cur.mode === 'practice' ? loadPractice() : viewHome(); };
+  app.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const i = Number(b.dataset.open); cur.open = cur.open === i ? -1 : i; renderForm(); const el = $('#cat' + i); if (el) el.scrollIntoView({ block: 'start' }); });
+  app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { const [i, l] = b.dataset.lv.split(':').map(Number); d.cats[i].level = l; d.cats[i].score = null; persist(); renderForm(); });
+  app.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { const [i, n] = b.dataset.sc.split(':').map(Number); d.cats[i].score = n; persist(); renderForm(); });
+  app.querySelectorAll('[data-cm]').forEach(t => { t.oninput = () => { d.cats[Number(t.dataset.cm)].comment = t.value; persist(); refreshNote(); }; });
+  const self = $('#self'); if (self) self.oninput = () => { d.self = self.value; persist(); refreshNote(); };
+  app.querySelectorAll('[data-adjt]').forEach(t => { t.oninput = () => { const [k, i] = t.dataset.adjt.split(':'); d[k][Number(i)].text = t.value; persist(); refreshNote(); }; });
+  app.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
+    const [k, i, delta] = b.dataset.adj.split(':'); const arr = d[k], idx = Number(i);
+    const others = arr.reduce((s, x, j) => j === idx ? s : s + x.pts, 0);
+    arr[idx].pts = Math.max(1, Math.min(ADJ_ITEM_MAX, ADJ_CAP - others, arr[idx].pts + Number(delta)));
+    persist(); renderForm();
+  });
+  app.querySelectorAll('[data-adjadd]').forEach(b => b.onclick = () => { d[b.dataset.adjadd].push({ text: '', pts: 1 }); persist(); renderForm(); });
+  app.querySelectorAll('[data-adjdel]').forEach(b => b.onclick = () => { const [k, i] = b.dataset.adjdel.split(':'); d[k].splice(Number(i), 1); persist(); renderForm(); });
+  app.querySelectorAll('[data-fb]').forEach(b => b.onclick = () => feedbackModal(behaviorItems(cur.tpl)[Number(b.dataset.fb)].name));
+  if ($('#save')) $('#save').onclick = () => { persist(); toast('已暫存在這台裝置'); };
+  if ($('#print')) $('#print').onclick = () => window.print();
+  $('#submit').onclick = submit;
+}
+
+function refreshNote() {
+  const errs = validate(S.cur), n = app.querySelector('.note'), btn = $('#submit');
+  btn.disabled = errs.length > 0;
+  n.className = 'note' + (errs.length ? ' bad' : '');
+  n.textContent = errs.length ? errs[0] + (errs.length > 1 ? `（還有 ${errs.length - 1} 項）` : '') : (S.cur.mode === 'practice' ? '練習送出後會說明計分方式，可重複練習' : '送出後即鎖定，無法再修改');
+}
+
+async function submit(ev) {
+  const cur = S.cur;
+  if (validate(cur).length) return;
+  if (cur.mode === 'practice') {
+    await api('completePractice');
+    return practiceDone();
+  }
+  if (!confirm(`確定送出「${cur.a.name}」的考核？送出後無法修改。`)) return;
+  if (!S.home.publicKey) return toast('系統尚未設定加密金鑰，請聯繫人資', 'bad');
+  setBusy(ev.target, true, '加密並送出中…');
+  const d = cur.data;
+  const payload = { v: 1, template: cur.a.template, empId: cur.a.empId, role: cur.a.role,
+    cats: behaviorItems(cur.tpl).map((c, i) => ({ name: c.name, level: d.cats[i].level, score: d.cats[i].score, comment: String(d.cats[i].comment || '').trim() })),
+    self: cur.a.role === 1 ? String(d.self || '').trim() : '', bonus: cur.a.role === 1 ? d.bonus : [], minus: cur.a.role === 1 ? d.minus : [], at: new Date().toISOString() };
+  try {
+    const enc = await encryptFor(S.home.publicKey, payload);
+    const r = await api('submitReview', { empId: cur.a.empId, role: cur.a.role, payload: enc });
+    setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    d.submitted = true; persist();
+    toast('已送出');
+    loadHome();
+  } catch (e) { setBusy(ev.target, false); toast('加密失敗，請改用 Chrome 或 Safari 最新版', 'bad'); }
+}
+
+function practiceDone() {
+  app.innerHTML = `<div class="practice-bar"><b>練習模式・不列入正式考核</b><span>練習員工為虛擬人物，分數不會被記錄</span></div>
+  <div class="wrap" style="max-width:560px">
+    <div class="card" style="border:2px solid var(--ok)">
+      <b style="font-size:18px;color:var(--ok)">練習完成</b>
+      <ul style="line-height:1.9;padding-left:20px;font-size:14px">
+        <li>每個大類：等級區間內的分數 ÷ 20 × 配分</li>
+        <li>雙層評核時，兩位評核人的行為分數依比例合併，互相看不到</li>
+        <li>選 A、D、E 時評語必填</li>
+        <li>加扣分只由第一評核人填寫，每項 1～5 分，加、扣各上限 5 分</li>
+        <li>業績與 KPI 由人資匯入，主管不需填寫</li>
+        <li>正式考核送出後就鎖定，需修改請聯繫人資</li>
+      </ul>
+      <p class="muted">人資只會看到「已完成練習」，看不到您的練習分數。</p>
+      <div class="actions"><button id="again" class="btn warn">重新練習</button><button id="home" class="btn primary">回首頁</button></div>
+    </div>
+  </div>`;
+  $('#again').onclick = loadPractice; $('#home').onclick = loadHome;
+}
+
+function feedbackModal(category) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box"><b>對「${esc(category)}」的建議</b><p class="muted">會送給人資參考，不會影響正式題目</p>
+    <textarea id="fbt" class="input" rows="4" placeholder="哪裡不清楚、想怎麼改"></textarea>
+    <div class="actions" style="margin-top:12px"><button class="btn" id="fbc">取消</button><button class="btn warn primary" id="fbs">送出建議</button></div></div>`;
+  document.body.appendChild(m);
+  $('#fbc', m).onclick = () => m.remove();
+  $('#fbs', m).onclick = async (ev) => {
+    const text = $('#fbt', m).value.trim(); if (!text) return toast('請輸入建議', 'bad');
+    setBusy(ev.target, true, '送出中…');
+    const r = await api('submitFeedback', { template: S.cur.a.template, category, text });
+    setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    m.remove(); toast('已送出建議，謝謝！');
+  };
+}
+
+/* ========== 啟動 ========== */
+if (!window.crypto || !crypto.subtle) app.innerHTML = '<div class="wrap"><div class="card">此瀏覽器不支援加密功能，請改用 Chrome 或 Safari 最新版。</div></div>';
+else if (sessionStorage.getItem('xs_token')) loadHome(); else viewLogin();
+</script>
+</body>
+</html>
