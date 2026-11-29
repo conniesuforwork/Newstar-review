@@ -1,7 +1,7 @@
 /* 欣莘考核系統 — 前台共用程式（主管頁 index.html 與後台 admin.html 共用） */
 
 // ★ 部署 Apps Script 後，把網址貼在這裡
-const API_URL = 'https://script.google.com/macros/s/請貼上你的部署ID/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
 
 /* ---------------- API ---------------- */
 async function api(action, data = {}, { retries = 2, timeout = 30000 } = {}) {
