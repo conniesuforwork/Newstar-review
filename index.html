@@ -586,13 +586,14 @@ function pbDrill() {
       ${st.ai ? `<div class="card" style="background:var(--tint)"><b>AI 整體回饋</b><div class="cmt" style="background:#fff">優點：${esc(st.ai.strengths || '')}\n建議：${esc(st.ai.improve || '')}</div></div>` : ''}
       ${st.items.map((x, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${i + 1}. ${esc(x.q)}</b><span class="g">${x.pts ?? '—'} / ${x.max}</span></div>
         <div class="muted" style="font-size:12px">目的：${esc(x.aim)}</div>
-        ${x.status ? `<div style="margin-top:6px"><span class="pill ${x.status === '已問' ? 'done' : x.status === '不完整' ? 'draft' : 'back'}">AI：${esc(x.status)}</span>${x.evidence ? `<span class="muted" style="font-size:12px">　「${esc(x.evidence)}」</span>` : ''}</div>` : ''}
+        ${x.status ? `<div style="margin-top:6px"><span class="pill ${x.status === '已問' ? 'done' : x.status === '不完整' ? 'draft' : 'back'}">AI 建議：${x.aiPts ?? '—'} 分（${esc(x.status)}）</span>${x.aiPts != null && x.pts != null && x.pts !== x.aiPts ? ' <span class="pill ratio">經理已調整</span>' : ''}${x.evidence ? `<span class="muted" style="font-size:12px">　「${esc(x.evidence)}」</span>` : ''}</div>` : ''}
         ${x.suggestion ? `<div class="muted" style="font-size:12px;margin-top:4px">加強：${esc(x.suggestion)}</div>` : ''}
         <div class="stepper"><button data-f="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === x.max ? 'background:var(--navy);color:#fff' : ''}">全拿</button>
           <button data-z="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === 0 ? 'background:var(--bad);color:#fff' : ''}">未問到</button><span style="flex:1"></span>
           <button data-d="${i}:-0.5">−</button><span class="v">${x.pts ?? '—'}</span><button data-d="${i}:0.5">+</button></div>
         ${x.pts != null && x.pts < x.max ? `<label class="cmt-label req">未滿分原因（必填）</label><input class="input" data-r="${i}" value="${esc(x.reason)}" style="height:42px">` : ''}</div>`).join('')}
-      <div class="summary"><div class="row"><span>演練總分（第 ${attempt} 次）</span><b class="big">${total}</b></div>
+      <div class="summary"><div class="row"><span>演練總分（第 ${attempt} 次，以經理分數為準）</span><b class="big">${total}</b></div>
+        ${st.items.some(x => x.aiPts != null) ? `<div class="row"><span>AI 建議總分</span><b>${round05(st.items.reduce((s, x) => s + (x.aiPts ?? 0), 0))}</b></div>` : ''}
         <div class="row"><span>判定</span><b style="color:${pass ? '#9FE3B8' : '#FFB4B4'}">${missing ? `還有 ${missing} 題未評` : pass ? '合格' : `未達 ${d.settings.drillPass} 分`}</b></div></div>
       ${!missing ? `<div class="card"><b>處理方式</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         ${(pass ? ['通過'] : ['加分通過', ...(attempt === 1 ? ['補考'] : []), '延長考核', '直接通過']).map(o => `<button data-dec="${o}" style="height:40px;padding:0 16px;border-radius:20px;border:1px solid #D4D2CC;${dec === o ? 'background:var(--navy);color:#fff' : 'background:#fff'}">${o}</button>`).join('')}</div>
@@ -640,14 +641,15 @@ function pbDrill() {
         if (!r.ok) return toast(r.error, 'bad');
         st.ai = { strengths: r.result.strengths, improve: r.result.improve, seconds: Math.round(w.seconds) };
         (r.result.items || []).forEach(it => { const x = st.items[(Number(it.no) || 0) - 1]; if (!x) return;
-          x.status = it.status || ''; x.pts = Math.max(0, Math.min(x.max, round05(Number(it.score) || 0))); x.reason = it.reason || ''; x.suggestion = it.suggestion || ''; x.evidence = it.evidence || ''; });
+          x.status = it.status || ''; x.aiPts = Math.max(0, Math.min(x.max, round05(Number(it.score) || 0))); x.pts = x.aiPts; x.reason = it.reason || ''; x.suggestion = it.suggestion || ''; x.evidence = it.evidence || ''; });
         save(); render(); toast('AI 分析完成，請檢查並調整分數');
       } catch (e) { setBusy(ev.target, false); toast('錄音轉檔失敗，請換一個錄音檔或用手動評分', 'bad'); }
     };
     $('#sub').onclick = async (ev) => {
       const final = dec === '加分通過' ? total + Number(st.bonus) : total;
       if (!confirm(`演練 ${total} 分${dec === '加分通過' ? `＋加分 ${st.bonus}` : ''}，處理方式「${dec}」，確定送出？`)) return;
-      const ok = await pbSubmit('drill', { attempt, surgery: st.surgery, items: st.items, total, final, passLine: d.settings.drillPass, decision: dec, bonus: dec === '加分通過' ? Number(st.bonus) : 0, note: st.note, ai: st.ai }, ev.target);
+      const aiTotal = st.items.some(x => x.aiPts != null) ? round05(st.items.reduce((s, x) => s + (x.aiPts ?? 0), 0)) : null;
+      const ok = await pbSubmit('drill', { attempt, surgery: st.surgery, items: st.items, total, aiTotal, final, passLine: d.settings.drillPass, decision: dec, bonus: dec === '加分通過' ? Number(st.bonus) : 0, note: st.note, ai: st.ai }, ev.target);
       if (ok) { d.pb.prog.drill = attempt; pbOverview(); }
     };
   };
