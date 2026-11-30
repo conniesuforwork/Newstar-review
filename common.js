@@ -190,3 +190,4 @@ function setBusy(btn, busy, text) {
 }
 
 if (typeof module !== 'undefined') module.exports = { catOf, round05, tierFromPct, otherPoints, behaviorScore, adjOf, gradeOf, computeEmployee, createKeys, unlockPrivateKey, encryptFor, decryptWith, BANDS };
+
