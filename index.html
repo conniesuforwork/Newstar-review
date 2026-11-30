@@ -95,14 +95,19 @@ function viewHome() {
   <div class="wrap">
     ${h.isAdmin ? '<a class="btn block" href="admin.html" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-bottom:12px">前往人資後台</a>' : ''}
     ${h.practiceOpen ? `<button id="prac" class="person" style="border:2px dashed var(--warn)"><span style="flex:1"><span class="nm" style="color:var(--warn)">練習版（不列入正式考核）</span><br><span class="meta">用虛擬員工試填一次，熟悉評分方式</span></span><span class="pill draft">開始練習</span></button>` : ''}
+    ${(h.probations || []).length ? `<div class="section-title"><b>新人升正考核</b><span class="muted">${h.probations.length} 份</span></div>
+      <div class="grid2">${h.probations.map(p => `<button class="person" data-pb="${esc(p.id)}" style="border:2px solid ${p.test ? 'var(--warn)' : 'var(--navy)'}">
+        <span style="flex:1"><span class="nm">${p.test ? '【測試】' : ''}${esc(p.name)}</span><br><span class="meta">${esc([p.clinic, p.type, '升正考核'].filter(Boolean).join('・'))}</span></span>
+        <span class="pill ${pbDoneAll(p) ? 'done' : 'draft'}">${pbProgText(p)}</span></button>`).join('')}</div>` : ''}
     ${notOpen}
     ${first.length ? `<div class="section-title"><b>您是第一評核人</b><span class="muted">填行為分數＋自我期許＋加扣分</span></div><div class="grid2">${first.map(row).join('')}</div>` : ''}
     ${second.length ? `<div class="section-title"><b>您是第二評核人</b><span class="muted">只填行為分數</span></div><div class="grid2">${second.map(row).join('')}</div>` : ''}
-    ${!list.length ? '<div class="card muted">目前沒有指派給您的評核對象。如有疑問請聯繫人資。</div>' : ''}
+    ${!list.length && !(h.probations || []).length ? '<div class="card muted">目前沒有指派給您的評核對象。如有疑問請聯繫人資。</div>' : ''}
     <p class="note">兩位評核人各評各的，看不到對方分數。送出後即鎖定，需修改請聯繫人資。</p>
   </div>`;
   $('#out').onclick = () => { sessionStorage.removeItem('xs_token'); viewLogin(); };
   if ($('#prac')) $('#prac').onclick = loadPractice;
+  app.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => openPb(b.dataset.pb));
   app.querySelectorAll('.person[data-k]').forEach(b => b.onclick = () => {
     if (b.getAttribute('aria-disabled')) return toast(c.isOpen ? '已送出，需修改請聯繫人資' : '目前不在填寫期間');
     const [id, role] = b.dataset.k.split('#');
@@ -334,10 +339,340 @@ function feedbackModal(category) {
   };
 }
 
+/* ========== 新人升正考核 ========== */
+const P = { d: null };
+const pbKey = (id, k) => `xs_pb_${id}_${k}`;
+const pbGet = (id, k) => { try { return JSON.parse(localStorage.getItem(pbKey(id, k)) || 'null'); } catch (e) { return null; } };
+const pbSet = (id, k, v) => localStorage.setItem(pbKey(id, k), JSON.stringify(v));
+function pbActiveExam() {
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    const m = /^xs_pb_(.+)_exam$/.exec(k || '');
+    if (m) { try { const st = JSON.parse(localStorage.getItem(k)); if (st && st.running) return m[1]; } catch (e) {} }
+  }
+  return null;
+}
+function pbDoneAll(p) { return pbProgText(p) === '已完成'; }
+function pbProgText(p) {
+  const g = p.prog || {}; let n = 0, t = 0;
+  if (p.isScorer) { t += 3; n += (g.review ? 1 : 0) + (g.examGrade ? 1 : 0) + ((g.drill || 0) > 0 ? 1 : 0); }
+  if (p.isCommenter) { t += 1; n += (g.comments || {})[S.email] ? 1 : 0; }
+  return n >= t ? '已完成' : `${n}/${t} 完成`;
+}
+const pbBar = (d) => d.pb.test ? '<div class="practice-bar"><b>【測試】新人升正考核</b><span>流程與正式版相同，結果不列入紀錄</span></div>' : '';
+
+async function openPb(id) {
+  app.innerHTML = '<div class="wrap center"><p class="muted" style="text-align:center">載入中…</p></div>';
+  const r = await api('getProbation', { id });
+  if (!r.ok) { toast(r.error, 'bad'); return loadHome(); }
+  P.d = r;
+  const ex = pbGet(id, 'exam');
+  if (ex && ex.running) return pbExamScreen();
+  pbOverview();
+}
+function pbOverview() {
+  document.getElementById('wm').classList.add('hidden');
+  const d = P.d, p = d.pb, g = p.prog || {}, st = d.settings, me = d.me;
+  const ex = pbGet(p.id, 'exam');
+  const card = (title, sub, status, btn, act, dis) => `<div class="card" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div style="flex:1;min-width:200px"><b style="font-size:16px">${title}</b><div class="muted">${sub}</div></div>
+    <span class="pill ${status[1]}">${status[0]}</span>${btn ? `<button class="btn ${dis ? '' : 'primary'}" style="height:44px" data-act="${act}" ${dis ? 'disabled' : ''}>${btn}</button>` : ''}</div>`;
+  let html = '';
+  if (me.isScorer) {
+    html += card('① 試用期滿考核', `6 大項，滿分 120，≥ ${st.formPass} 且沒有 D 為合格`, g.review ? ['已送出', 'done'] : ['未填寫', 'todo'], g.review ? '' : '開始填寫', 'review');
+    let exSt = ['未作答', 'todo'], exBtn = '開始筆試（交給新人）', exAct = 'examStart';
+    if (g.examAns && !g.examGrade) { exSt = ['已交卷・待評分', 'draft']; exBtn = ex && ex.answers ? '開始評分' : '需在作答的裝置評分'; exAct = 'grade'; }
+    if (g.examGrade) { exSt = ['已評分', 'done']; exBtn = ''; }
+    html += card('② 筆試', `${st.examMin} 分鐘・題目順序打亂・合格 ${st.examPass} 分`, exSt, exBtn, exAct, exAct === 'grade' && !(ex && ex.answers));
+    const dn = g.drill || 0;
+    html += card('③ 現場銷售演練', `經理選術式・錄音 AI 分析・合格 ${st.drillPass} 分・可補考一次`, dn ? [`已完成 ${dn} 次`, 'done'] : ['未進行', 'todo'],
+      dn >= 2 ? '' : (dn ? '進行補考' : '開始演練'), 'drill');
+  }
+  if (me.isCommenter) {
+    const mine = pbGet(p.id, 'commented') || (g.comments || {})[S.email];
+    html += card('主管評語', '請寫下對這位新人的整體評語與建議', mine ? ['已送出', 'done'] : ['未填寫', 'todo'], mine ? '' : '填寫評語', 'comment');
+  }
+  app.innerHTML = `${pbBar(d)}
+  <div class="topbar"><div class="brand">新人升正考核${p.test ? '（測試）' : ''}</div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h1>${esc(p.name)}</h1><button id="bk" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">回首頁</button></div>
+    <div class="sub">${esc([p.clinic, p.type, p.joined && '到職 ' + p.joined].filter(Boolean).join('・'))}・評分：${esc(p.scorerName)}・評語：${esc(p.commenterNames.join('、'))}</div></div>
+  <div class="wrap">${html}<p class="note">各部分送出後即鎖定，需修改請聯繫人資。三關都合格並由人資確認後才完成升正。</p></div>`;
+  $('#bk').onclick = loadHome;
+  app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => ({ review: pbReview, examStart: pbExamStart, grade: pbGrade, drill: pbDrill, comment: pbComment })[b.dataset.act]());
+}
+function pbHead(title) {
+  return `${pbBar(P.d)}<div class="topbar noprint" style="padding:12px 16px;display:flex;align-items:center;gap:8px;background:#fff;color:var(--ink);border-bottom:1px solid var(--line)">
+    <button id="bk" class="btn" style="height:40px;border:0;padding:0 6px">‹ 返回</button><b style="flex:1;text-align:center;margin-right:60px">${esc(P.d.pb.name)}・${title}</b></div>`;
+}
+async function pbSubmit(part, payload, btn) {
+  setBusy(btn, true, '加密並送出中…');
+  try {
+    const enc = await encryptFor(P.d.publicKey, { v: 1, part, pbId: P.d.pb.id, name: P.d.pb.name, at: new Date().toISOString(), ...payload });
+    const r = await api('submitPb', { id: P.d.pb.id, part, payload: enc });
+    setBusy(btn, false);
+    if (!r.ok) { toast(r.error, 'bad'); return false; }
+    toast('已送出'); return r;
+  } catch (e) { setBusy(btn, false); toast('加密失敗，請改用 Chrome 或 Safari 最新版', 'bad'); return false; }
+}
+
+/* ---- ① 試用期滿考核 ---- */
+function pbReview() {
+  const d = P.d, id = d.pb.id, items = d.bank.filter(b => b.type === '期滿').sort((a, b) => a.order - b.order);
+  const st = pbGet(id, 'review') || { items: items.map(i => ({ name: i.q, level: null, score: null })), att: '', suggest: '', months: 1 };
+  const render = () => {
+    let total = 0, anyD = false, done = 0;
+    st.items.forEach(x => { if (x.score != null) { total += x.score; done++; } if (x.level === 3) anyD = true; });
+    const pass = done === items.length && total >= d.settings.formPass && !anyD;
+    const errs = [];
+    st.items.forEach((x, i) => { if (x.level == null) errs.push(`「${items[i].q}」尚未選等級`); else if (x.score == null) errs.push(`「${items[i].q}」尚未給分`); });
+    if (!st.att) errs.push('請選擇出勤情況');
+    if (!st.suggest) errs.push('請選擇考核建議');
+    app.innerHTML = `${pbHead('試用期滿考核')}<div class="wrap">
+      <div class="card" style="background:var(--tint);color:var(--navy);font-size:13px">每項先選等級（A 18–20、B 16–17、C 11–15、D 0–10），再給分。總分 ${d.settings.formPass} 以上且沒有任何一項 D 為合格。</div>
+      ${items.map((it, i) => { const x = st.items[i], lv = it.ans.split('\n'); return `<div class="cat"><div class="cat-body" style="padding-top:14px">
+        <b style="font-size:16px">${esc(it.q)}（20 分）</b><span class="g" style="float:right">${x.score ?? '—'}</span>
+        <div class="levels" style="margin-top:10px">${PB_BANDS.map((b, li) => `<button class="lv ${x.level === li ? 'on' : ''}" data-lv="${i}:${li}"><span class="tag" style="background:${b.color}">${b.tag}</span><span class="d">${esc((lv[li] || '').replace(/^[A-D]\s*/, ''))}</span><span class="r">${b.lo}–${b.hi}</span></button>`).join('')}</div>
+        ${x.level != null ? `<div class="scores">${Array.from({ length: PB_BANDS[x.level].hi - PB_BANDS[x.level].lo + 1 }, (_, k) => PB_BANDS[x.level].lo + k).map(n => `<button class="sc ${x.score === n ? 'on' : ''}" data-sc="${i}:${n}">${n}</button>`).join('')}</div>` : ''}
+      </div></div>`; }).join('')}
+      <div class="card"><b>出勤情況</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${['良好', '普通', '尚可', '極差'].map(a => `<button class="chip ${st.att === a ? 'on' : ''}" data-att="${a}" style="height:40px;padding:0 16px;border-radius:20px;border:1px solid #D4D2CC;${st.att === a ? 'background:var(--navy);color:#fff' : 'background:#fff'}">${a}</button>`).join('')}</div>
+        <b style="display:block;margin-top:14px">考核建議</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${['正式任用', '延長試用', '不予任用'].map(a => `<button data-sg="${a}" style="height:40px;padding:0 16px;border-radius:20px;border:1px solid #D4D2CC;${st.suggest === a ? 'background:var(--navy);color:#fff' : 'background:#fff'}">${a}</button>`).join('')}</div>
+        ${st.suggest === '延長試用' ? `<div class="stepper"><span class="muted" style="flex:1">延長月數（最多 3 個月）</span><button data-m="-1">−</button><span class="v">${st.months}</span><button data-m="1">+</button></div>` : ''}</div>
+      <div class="summary"><div class="row"><span>總分（滿分 120）</span><b class="big">${total}</b></div>
+        <div class="row"><span>判定</span><b style="color:${pass ? '#9FE3B8' : '#FFB4B4'}">${done < items.length ? '尚未完成' : pass ? '合格' : '不合格' + (anyD ? '（有 D 級）' : '')}</b></div></div>
+      <div class="actions"><button id="sub" class="btn primary" ${errs.length ? 'disabled' : ''}>確認送出</button></div>
+      <p class="note ${errs.length ? 'bad' : ''}">${errs.length ? esc(errs[0]) : '送出後即鎖定'}</p></div>`;
+    $('#bk').onclick = pbOverview;
+    app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { const [i, l] = b.dataset.lv.split(':').map(Number); st.items[i].level = l; st.items[i].score = null; pbSet(id, 'review', st); render(); });
+    app.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { const [i, n] = b.dataset.sc.split(':').map(Number); st.items[i].score = n; pbSet(id, 'review', st); render(); });
+    app.querySelectorAll('[data-att]').forEach(b => b.onclick = () => { st.att = b.dataset.att; pbSet(id, 'review', st); render(); });
+    app.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { st.suggest = b.dataset.sg; pbSet(id, 'review', st); render(); });
+    app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { st.months = Math.max(1, Math.min(3, st.months + Number(b.dataset.m))); pbSet(id, 'review', st); render(); });
+    $('#sub').onclick = async (ev) => {
+      if (!confirm('確定送出試用期滿考核？送出後無法修改。')) return;
+      const ok = await pbSubmit('review', { items: st.items.map((x, i) => ({ ...x, name: items[i].q })), total, anyD, pass, passLine: d.settings.formPass, attendance: st.att, suggest: st.suggest, extendMonths: st.suggest === '延長試用' ? st.months : 0 }, ev.target);
+      if (ok) { d.pb.prog.review = true; pbOverview(); }
+    };
+  };
+  render(); window.scrollTo(0, 0);
+}
+
+/* ---- ② 筆試 ---- */
+function pbExamStart() {
+  const d = P.d, qs = d.bank.filter(b => b.type === '筆試').sort((a, b) => a.order - b.order);
+  if (!qs.length) return toast('題庫沒有筆試題目', 'bad');
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box"><b>開始筆試</b><p class="muted" style="line-height:1.7">共 ${qs.length} 題，${d.settings.examMin} 分鐘，題目順序會打亂。<br>請設定一組 4 位數密碼，新人交卷後要輸入這組密碼才能回到主管畫面。</p>
+    <input id="pin" class="input" inputmode="numeric" maxlength="4" placeholder="4 位數密碼" style="letter-spacing:6px;font-size:20px">
+    <div class="actions" style="margin-top:12px"><button class="btn" id="c">取消</button><button class="btn primary" id="go">開始，交給新人</button></div></div>`;
+  document.body.appendChild(m);
+  $('#c', m).onclick = () => m.remove();
+  $('#go', m).onclick = () => {
+    const pin = $('#pin', m).value.trim(); if (!/^\d{4}$/.test(pin)) return toast('請輸入 4 位數字', 'bad');
+    const order = qs.map((_, i) => i).sort(() => Math.random() - 0.5);
+    const now = Date.now();
+    pbSet(d.pb.id, 'exam', { running: true, pin, start: now, deadline: now + d.settings.examMin * 60000, order,
+      qs: qs.map(q => ({ q: q.q, pts: q.pts, scored: q.scored, ans: q.ans })), answers: {} });
+    m.remove(); pbExamScreen();
+  };
+}
+function pbExamScreen() {
+  const id = P.d.pb.id, st = pbGet(id, 'exam');
+  document.getElementById('wm').classList.add('hidden');
+  app.innerHTML = `<div class="topbar" style="position:sticky;top:0;z-index:5"><div class="brand">欣莘醫美集團・新人升正筆試</div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h1>${esc(P.d.pb.name)}</h1><b id="tm" style="font-size:24px"></b></div>
+    <div class="sub">請依序作答，系統會自動儲存。時間到會自動交卷。</div></div>
+  <div class="wrap">${st.order.map((qi, n) => `<div class="card"><b>${n + 1}. ${esc(st.qs[qi].q)}</b>
+    <textarea class="input" rows="4" data-a="${qi}" style="margin-top:8px">${esc(st.answers[qi] || '')}</textarea></div>`).join('')}
+    <button id="hand" class="btn primary block">交卷</button><p class="note">交卷後無法修改</p></div>`;
+  app.querySelectorAll('[data-a]').forEach(t => t.oninput = () => { st.answers[t.dataset.a] = t.value; pbSet(id, 'exam', st); });
+  const tick = () => {
+    const left = st.deadline - Date.now();
+    if (!$('#tm')) return;
+    if (left <= 0) { clearInterval(P.timer); return pbExamHandIn(true); }
+    const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+    $('#tm').textContent = `${m}:${String(s).padStart(2, '0')}`;
+    $('#tm').style.color = left < 300000 ? '#FFB4B4' : '#fff';
+  };
+  clearInterval(P.timer); P.timer = setInterval(tick, 1000); tick();
+  $('#hand').onclick = () => { if (confirm('確定交卷？交卷後無法修改。')) pbExamHandIn(false); };
+}
+async function pbExamHandIn(auto) {
+  clearInterval(P.timer);
+  const id = P.d.pb.id, st = pbGet(id, 'exam');
+  st.running = false; st.handedIn = Date.now(); pbSet(id, 'exam', st);
+  app.innerHTML = `<div class="wrap center" style="max-width:440px"><div class="card" style="text-align:center"><b style="font-size:20px">${auto ? '時間到，已自動交卷' : '已交卷'}</b>
+    <p class="muted" id="upMsg">正在加密上傳…</p><p class="muted">請將平板交還主管</p>
+    <input id="pin" class="input" inputmode="numeric" maxlength="4" placeholder="主管密碼" style="letter-spacing:6px;font-size:20px;margin-top:8px">
+    <button id="ex" class="btn primary block" style="margin-top:10px">回到主管畫面</button></div></div>`;
+  const upload = async () => {
+    const payload = { qs: st.order.map(qi => ({ q: st.qs[qi].q, pts: st.qs[qi].pts, scored: st.qs[qi].scored, a: st.answers[qi] || '' })), startedAt: new Date(st.start).toISOString(), auto, usedMin: Math.round((st.handedIn - st.start) / 60000) };
+    try {
+      const enc = await encryptFor(P.d.publicKey, { v: 1, part: 'examAns', pbId: id, name: P.d.pb.name, at: new Date().toISOString(), ...payload });
+      const r = await api('submitPb', { id, part: 'examAns', payload: enc });
+      if (r.ok || /已送出/.test(r.error || '')) { st.uploaded = true; pbSet(id, 'exam', st); P.d.pb.prog.examAns = true; $('#upMsg').textContent = '答案已安全上傳'; }
+      else { $('#upMsg').innerHTML = '上傳失敗：' + esc(r.error) + ' <button class="btn" id="re" style="height:32px">重試</button>'; $('#re').onclick = upload; }
+    } catch (e) { $('#upMsg').innerHTML = '上傳失敗 <button class="btn" id="re" style="height:32px">重試</button>'; $('#re').onclick = upload; }
+  };
+  upload();
+  $('#ex').onclick = () => { if ($('#pin').value.trim() !== st.pin) return toast('密碼不對', 'bad'); if (!st.uploaded) return toast('答案還沒上傳成功，請先按重試', 'bad'); pbOverview(); };
+}
+function pbGrade() {
+  const d = P.d, id = d.pb.id, ex = pbGet(id, 'exam');
+  if (!ex || !ex.answers) return toast('這台裝置沒有作答紀錄，請用新人作答的那台裝置評分', 'bad');
+  const qs = ex.qs.map((q, i) => ({ ...q, i, a: ex.answers[i] || '' }));
+  const scored = qs.filter(q => q.scored), free = qs.filter(q => !q.scored);
+  const st = pbGet(id, 'grade') || { pts: {} };
+  const render = () => {
+    const total = round05(scored.reduce((s, q) => s + (st.pts[q.i] ?? 0), 0));
+    const missing = scored.filter(q => st.pts[q.i] == null).length;
+    const pass = total >= d.settings.examPass;
+    app.innerHTML = `${pbHead('筆試評分')}<div class="wrap">
+      <div class="card" style="background:var(--tint);color:var(--navy);font-size:13px">每題選「全拿／未得分」，或用 −／＋ 以 0.5 分為單位給部分分數。合格 ${d.settings.examPass} 分。</div>
+      ${scored.map((q, n) => { const v = st.pts[q.i]; return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${n + 1}. ${esc(q.q)}</b><span class="g">${v ?? '—'} / ${q.pts}</span></div>
+        <div class="cmt" style="margin-top:8px"><span class="muted">新人回答：</span>\n${esc(q.a) || '（未作答）'}</div>
+        ${q.ans ? `<div class="cmt" style="background:#EAF4EE"><span class="muted">參考答案：</span>\n${esc(q.ans)}</div>` : ''}
+        <div class="stepper"><button data-f="${q.i}" style="width:auto;padding:0 14px;font-size:14px;${v === q.pts ? 'background:var(--navy);color:#fff' : ''}">全拿</button>
+          <button data-z="${q.i}" style="width:auto;padding:0 14px;font-size:14px;${v === 0 ? 'background:var(--bad);color:#fff' : ''}">未得分</button><span style="flex:1"></span>
+          <button data-d="${q.i}:-0.5">−</button><span class="v">${v ?? '—'}</span><button data-d="${q.i}:0.5">+</button></div></div>`; }).join('')}
+      ${free.length ? `<div class="section-title"><b>不計分題（面談參考）</b></div>${free.map(q => `<div class="card"><b>${esc(q.q)}</b><div class="cmt" style="margin-top:8px">${esc(q.a) || '（未作答）'}</div></div>`).join('')}` : ''}
+      <div class="summary"><div class="row"><span>筆試總分</span><b class="big">${total}</b></div><div class="row"><span>判定</span><b style="color:${pass ? '#9FE3B8' : '#FFB4B4'}">${missing ? `還有 ${missing} 題未評` : pass ? '合格' : '不合格'}</b></div></div>
+      <div class="actions"><button id="sub" class="btn primary" ${missing ? 'disabled' : ''}>確認送出</button></div><p class="note">送出後即鎖定</p></div>`;
+    $('#bk').onclick = pbOverview;
+    const set = (i, v) => { const q = qs[i]; st.pts[i] = Math.max(0, Math.min(q.pts, round05(v))); pbSet(id, 'grade', st); const y = window.scrollY; render(); window.scrollTo(0, y); };
+    app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => set(Number(b.dataset.f), qs[Number(b.dataset.f)].pts));
+    app.querySelectorAll('[data-z]').forEach(b => b.onclick = () => set(Number(b.dataset.z), 0));
+    app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const [i, dd] = b.dataset.d.split(':').map(Number); set(i, (st.pts[i] ?? qs[i].pts) + dd); });
+    $('#sub').onclick = async (ev) => {
+      if (!confirm(`筆試總分 ${total} 分，確定送出？`)) return;
+      const items = scored.map(q => ({ q: q.q, max: q.pts, pts: st.pts[q.i], mode: st.pts[q.i] === q.pts ? '全拿' : st.pts[q.i] === 0 ? '未得分' : '部分', a: q.a }));
+      const ok = await pbSubmit('examGrade', { items, total, pass, passLine: d.settings.examPass, free: free.map(q => ({ q: q.q, a: q.a })) }, ev.target);
+      if (ok) { d.pb.prog.examGrade = true; pbOverview(); }
+    };
+  };
+  render(); window.scrollTo(0, 0);
+}
+
+/* ---- ③ 銷售演練 ---- */
+function pbDrill() {
+  const d = P.d, id = d.pb.id, attempt = (d.pb.prog.drill || 0) + 1;
+  const groups = [...new Set(d.bank.filter(b => b.type === '演練').map(b => b.group))];
+  if (!groups.length) return toast('題庫沒有演練題目', 'bad');
+  const st = pbGet(id, 'drill' + attempt) || { surgery: groups.find(g => g.includes('抽脂')) || groups[0], items: null, ai: null, decision: '', bonus: 0, note: '' };
+  const qsOf = (g) => d.bank.filter(b => b.type === '演練' && b.group === g).sort((a, b) => a.order - b.order);
+  let rec = null, chunks = [], audioBlob = null, t0 = 0, tmr = null;
+  const save = () => pbSet(id, 'drill' + attempt, st);
+  const ensureItems = () => { if (!st.items) st.items = qsOf(st.surgery).map(q => ({ q: q.q, aim: q.ans, max: q.pts, pts: null, status: '', reason: '', suggestion: '', evidence: '' })); };
+  const render = () => {
+    ensureItems();
+    const total = round05(st.items.reduce((s, x) => s + (x.pts ?? 0), 0));
+    const missing = st.items.filter(x => x.pts == null).length;
+    const pass = total >= d.settings.drillPass;
+    const needNote = st.items.some(x => x.pts != null && x.pts < x.max && !String(x.reason || '').trim());
+    const dec = pass ? (st.decision || '通過') : st.decision;
+    const decErr = !missing && !pass && !dec ? '未達合格，請選擇處理方式' : (dec === '加分通過' && (total + Number(st.bonus || 0) < d.settings.drillPass || !st.note.trim())) ? '加分後需達合格分，並填寫理由' : (dec === '直接通過' && !st.note.trim()) ? '直接通過需填寫理由' : '';
+    app.innerHTML = `${pbHead('銷售演練' + (attempt === 2 ? '（補考）' : ''))}<div class="wrap">
+      <div class="card"><b>術式</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${groups.map(g => `<button data-g="${esc(g)}" ${st.items.some(x => x.pts != null) ? 'disabled' : ''} style="height:40px;padding:0 16px;border-radius:20px;border:1px solid #D4D2CC;${st.surgery === g ? 'background:var(--navy);color:#fff' : 'background:#fff'}">${esc(g)}</button>`).join('')}</div>
+        <p class="muted" style="margin:8px 0 0">開始評分後就不能換術式。</p></div>
+      <div class="card"><b>錄音</b><p class="muted" style="margin:4px 0 10px">演練時請勿提到真實顧客的姓名或電話。錄音只用來 AI 分析，不會保存。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button id="recBtn" class="btn ${rec ? 'warn primary' : 'primary'}" style="height:44px">${rec ? '■ 停止錄音' : '● 開始錄音'}</button>
+          <label class="btn" style="height:44px;display:inline-flex;align-items:center">上傳錄音檔<input id="file" type="file" accept="audio/*" hidden></label>
+          <span id="recInfo" class="muted">${audioBlob ? `已有錄音（${Math.round(audioBlob.size / 1024)} KB）` : ''}</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button id="aiBtn" class="btn primary" style="height:44px" ${audioBlob && d.settings.ai ? '' : 'disabled'}>AI 分析錄音</button>
+          <button id="manual" class="btn" style="height:44px">不用 AI，直接手動評分</button>
+          <button id="copyPrompt" class="btn" style="height:44px">複製評分提示（給 Gemini App）</button></div>
+        ${d.settings.ai ? '' : '<p class="note bad">系統尚未設定 AI 金鑰，請用手動評分</p>'}</div>
+      ${st.ai ? `<div class="card" style="background:var(--tint)"><b>AI 整體回饋</b><div class="cmt" style="background:#fff">優點：${esc(st.ai.strengths || '')}\n建議：${esc(st.ai.improve || '')}</div></div>` : ''}
+      ${st.items.map((x, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${i + 1}. ${esc(x.q)}</b><span class="g">${x.pts ?? '—'} / ${x.max}</span></div>
+        <div class="muted" style="font-size:12px">目的：${esc(x.aim)}</div>
+        ${x.status ? `<div style="margin-top:6px"><span class="pill ${x.status === '已問' ? 'done' : x.status === '不完整' ? 'draft' : 'back'}">AI：${esc(x.status)}</span>${x.evidence ? `<span class="muted" style="font-size:12px">　「${esc(x.evidence)}」</span>` : ''}</div>` : ''}
+        ${x.suggestion ? `<div class="muted" style="font-size:12px;margin-top:4px">加強：${esc(x.suggestion)}</div>` : ''}
+        <div class="stepper"><button data-f="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === x.max ? 'background:var(--navy);color:#fff' : ''}">全拿</button>
+          <button data-z="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === 0 ? 'background:var(--bad);color:#fff' : ''}">未問到</button><span style="flex:1"></span>
+          <button data-d="${i}:-0.5">−</button><span class="v">${x.pts ?? '—'}</span><button data-d="${i}:0.5">+</button></div>
+        ${x.pts != null && x.pts < x.max ? `<label class="cmt-label req">未滿分原因（必填）</label><input class="input" data-r="${i}" value="${esc(x.reason)}" style="height:42px">` : ''}</div>`).join('')}
+      <div class="summary"><div class="row"><span>演練總分（第 ${attempt} 次）</span><b class="big">${total}</b></div>
+        <div class="row"><span>判定</span><b style="color:${pass ? '#9FE3B8' : '#FFB4B4'}">${missing ? `還有 ${missing} 題未評` : pass ? '合格' : `未達 ${d.settings.drillPass} 分`}</b></div></div>
+      ${!missing ? `<div class="card"><b>處理方式</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${(pass ? ['通過'] : ['加分通過', ...(attempt === 1 ? ['補考'] : []), '延長考核', '直接通過']).map(o => `<button data-dec="${o}" style="height:40px;padding:0 16px;border-radius:20px;border:1px solid #D4D2CC;${dec === o ? 'background:var(--navy);color:#fff' : 'background:#fff'}">${o}</button>`).join('')}</div>
+        ${dec === '加分通過' ? `<div class="stepper"><span class="muted" style="flex:1">加分</span><button data-b="-0.5">−</button><span class="v">${st.bonus}</span><button data-b="0.5">+</button></div>` : ''}
+        ${['加分通過', '直接通過', '延長考核', '補考'].includes(dec) ? `<label class="cmt-label ${['加分通過', '直接通過'].includes(dec) ? 'req' : ''}">說明${['加分通過', '直接通過'].includes(dec) ? '（必填）' : ''}</label><textarea id="note" class="input" rows="2">${esc(st.note)}</textarea>` : ''}</div>` : ''}
+      <div class="actions"><button id="sub" class="btn primary" ${missing || needNote || decErr ? 'disabled' : ''}>確認送出</button></div>
+      <p class="note ${missing || needNote || decErr ? 'bad' : ''}">${missing ? '每題都要給分' : needNote ? '未滿分的題目請填原因' : decErr || '送出後即鎖定'}</p></div>`;
+    $('#bk').onclick = () => { if (rec) rec.stop(); pbOverview(); };
+    app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.surgery = b.dataset.g; st.items = null; st.ai = null; save(); render(); });
+    const setP = (i, v) => { const x = st.items[i]; x.pts = Math.max(0, Math.min(x.max, round05(v))); save(); const y = window.scrollY; render(); window.scrollTo(0, y); };
+    app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => setP(Number(b.dataset.f), st.items[Number(b.dataset.f)].max));
+    app.querySelectorAll('[data-z]').forEach(b => b.onclick = () => setP(Number(b.dataset.z), 0));
+    app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const [i, dd] = b.dataset.d.split(':').map(Number); setP(i, (st.items[i].pts ?? st.items[i].max) + dd); });
+    app.querySelectorAll('[data-r]').forEach(t => t.oninput = () => { st.items[Number(t.dataset.r)].reason = t.value; save(); refresh(); });
+    app.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => { st.decision = b.dataset.dec; save(); render(); });
+    app.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { st.bonus = Math.max(0, round05(Number(st.bonus) + Number(b.dataset.b))); save(); render(); });
+    if ($('#note')) $('#note').oninput = e => { st.note = e.target.value; save(); refresh(); };
+    const refresh = () => { const y = window.scrollY, el = document.activeElement, sel = el && el.selectionStart, key = el && (el.dataset.r ?? el.id); render(); window.scrollTo(0, y);
+      const n = key != null ? (app.querySelector(`[data-r="${key}"]`) || $('#' + key)) : null; if (n) { n.focus(); try { n.setSelectionRange(sel, sel); } catch (e) {} } };
+    $('#recBtn').onclick = async () => {
+      if (rec) { rec.stop(); return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        chunks = []; rec = new MediaRecorder(stream, { audioBitsPerSecond: 32000 }); t0 = Date.now();
+        rec.ondataavailable = e => chunks.push(e.data);
+        rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); clearInterval(tmr); audioBlob = new Blob(chunks, { type: rec.mimeType }); rec = null; render(); };
+        rec.start(1000); render();
+        tmr = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); if ($('#recInfo')) $('#recInfo').textContent = `錄音中 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 500);
+      } catch (e) { toast('無法使用麥克風，請允許瀏覽器使用麥克風，或改用上傳錄音檔', 'bad'); }
+    };
+    $('#file').onchange = e => { audioBlob = e.target.files[0] || null; render(); };
+    $('#manual').onclick = () => { st.items.forEach(x => { if (x.pts == null) x.pts = x.max; }); save(); render(); toast('已預設全拿，請逐題調整'); };
+    $('#copyPrompt').onclick = async () => {
+      const txt = `請聽這段醫美諮詢「${st.surgery}」銷售演練錄音（主管扮客人，新人扮諮詢師），逐題判斷新人是否問到以下必問問題（意思相同即可），每題 10 分，完整問到滿分、不完整給部分分（0.5 為單位）、沒問到 0 分，並附理由與加強建議，用繁體中文表格回覆：\n` + st.items.map((x, i) => `${i + 1}. ${x.q}`).join('\n');
+      try { await navigator.clipboard.writeText(txt); toast('已複製，貼到 Gemini App 並附上錄音檔'); } catch (e) { prompt('請複製以下文字', txt); }
+    };
+    $('#aiBtn').onclick = async (ev) => {
+      setBusy(ev.target, true, '轉檔中…');
+      try {
+        const w = await audioToWav(audioBlob);
+        if (w.b64.length > 45 * 1024 * 1024) { setBusy(ev.target, false); return toast('錄音太長，請改用手動評分或剪短後上傳', 'bad'); }
+        ev.target.textContent = `AI 分析中（約 1 分鐘）…`;
+        const r = await api('aiDrill', { id, surgery: st.surgery, audio: w.b64, mime: 'audio/wav' }, { timeout: 330000, retries: 0 });
+        setBusy(ev.target, false);
+        if (!r.ok) return toast(r.error, 'bad');
+        st.ai = { strengths: r.result.strengths, improve: r.result.improve, seconds: Math.round(w.seconds) };
+        (r.result.items || []).forEach(it => { const x = st.items[(Number(it.no) || 0) - 1]; if (!x) return;
+          x.status = it.status || ''; x.pts = Math.max(0, Math.min(x.max, round05(Number(it.score) || 0))); x.reason = it.reason || ''; x.suggestion = it.suggestion || ''; x.evidence = it.evidence || ''; });
+        save(); render(); toast('AI 分析完成，請檢查並調整分數');
+      } catch (e) { setBusy(ev.target, false); toast('錄音轉檔失敗，請換一個錄音檔或用手動評分', 'bad'); }
+    };
+    $('#sub').onclick = async (ev) => {
+      const final = dec === '加分通過' ? total + Number(st.bonus) : total;
+      if (!confirm(`演練 ${total} 分${dec === '加分通過' ? `＋加分 ${st.bonus}` : ''}，處理方式「${dec}」，確定送出？`)) return;
+      const ok = await pbSubmit('drill', { attempt, surgery: st.surgery, items: st.items, total, final, passLine: d.settings.drillPass, decision: dec, bonus: dec === '加分通過' ? Number(st.bonus) : 0, note: st.note, ai: st.ai }, ev.target);
+      if (ok) { d.pb.prog.drill = attempt; pbOverview(); }
+    };
+  };
+  render(); window.scrollTo(0, 0);
+}
+
+/* ---- 評語 ---- */
+function pbComment() {
+  const d = P.d, id = d.pb.id, st = pbGet(id, 'commentDraft') || { text: '' };
+  app.innerHTML = `${pbHead('主管評語')}<div class="wrap"><div class="card"><b>對 ${esc(d.pb.name)} 的評語與建議</b>
+    <p class="muted">請依人、事、時、地、物具體描述</p><textarea id="t" class="input" rows="7">${esc(st.text)}</textarea></div>
+    <div class="actions"><button id="sub" class="btn primary">確認送出</button></div><p class="note">送出後即鎖定</p></div>`;
+  $('#bk').onclick = pbOverview;
+  $('#t').oninput = e => { st.text = e.target.value; pbSet(id, 'commentDraft', st); };
+  $('#sub').onclick = async (ev) => {
+    if (!st.text.trim()) return toast('請填寫評語', 'bad');
+    const ok = await pbSubmit('comment', { text: st.text.trim(), by: S.home?.name || '' }, ev.target);
+    if (ok) { pbSet(id, 'commented', true); pbOverview(); }
+  };
+}
+
+
 /* ========== 啟動 ========== */
 if (!window.crypto || !crypto.subtle) app.innerHTML = '<div class="wrap"><div class="card">此瀏覽器不支援加密功能，請改用 Chrome 或 Safari 最新版。</div></div>';
-else if (sessionStorage.getItem('xs_token')) loadHome(); else viewLogin();
+else if (sessionStorage.getItem('xs_token')) { const ex = pbActiveExam(); if (ex) openPb(ex); else loadHome(); } else viewLogin();
 </script>
 </body>
 </html>
-
