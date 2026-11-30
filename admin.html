@@ -663,6 +663,8 @@ function pbDetail(id) {
   const p = A.data.pb.find(x => x.id === id), recs = pbRecsOf(id), g = p.prog || {};
   const last = part => recs.filter(r => r.part === part).pop();
   const rv = last('review')?.p, ea = last('examAns')?.p, eg = last('examGrade')?.p, drills = recs.filter(r => r.part === 'drill'), cms = recs.filter(r => r.part === 'comment'), hr = last('hr')?.p;
+  const hrAi = n => recs.filter(r => r.part === 'drillAi' && r.n === n && r.p).pop()?.p;
+  const hrAiTable = (a) => `<div class="cmt" style="background:#EEF3FA">AI（人資補錄）總分 <b>${a.aiTotal}</b>　${esc(a.surgery)}・錄音 ${a.seconds || '?'} 秒\n優點：${esc(a.strengths || '')}\n建議：${esc(a.improve || '')}</div>`;
   const st = A.data.settings, passLines = { form: Number(st['升正期滿合格']) || 90, exam: Number(st['升正筆試合格']) || 80, drill: Number(st['升正演練合格']) || 80 };
   const ok = v => v ? '<b style="color:var(--ok)">合格</b>' : '<b style="color:var(--bad)">不合格</b>';
   const drillOk = dp => dp && (dp.final >= dp.passLine || ['通過', '加分通過', '直接通過'].includes(dp.decision));
@@ -681,11 +683,14 @@ function pbDetail(id) {
       <tr><td colspan="2">出勤：${esc(rv.attendance)}　建議：<b>${esc(rv.suggest)}${rv.extendMonths ? ' ' + rv.extendMonths + ' 個月' : ''}</b></td><td class="num g">${rv.total}</td></tr></table>` : '<p class="muted">尚未送出</p>'}
     <h3>② 筆試 ${ea ? reset('examAns', '筆試（含作答）') : ''} ${eg ? reset('examGrade', '筆試評分') : ''}</h3>${eg ? `<table class="t">${eg.items.map((x, i) => `<tr><td style="max-width:480px"><b>${i + 1}. ${esc(x.q)}</b><div class="cmt">${esc(x.a) || '（未作答）'}</div></td><td>${esc(x.mode)}</td><td class="num g">${x.pts}/${x.max}</td></tr>`).join('')}</table>
       ${(eg.free || []).map(x => `<div class="cmt"><b>${esc(x.q)}</b>（不計分）\n${esc(x.a)}</div>`).join('')}` : ea ? `<p class="muted">已交卷（用時 ${ea.usedMin} 分鐘${ea.auto ? '，時間到自動交卷' : ''}），等待評分</p>${ea.qs.map(x => `<div class="cmt"><b>${esc(x.q)}</b>\n${esc(x.a) || '（未作答）'}</div>`).join('')}` : '<p class="muted">尚未作答</p>'}
-    <h3>③ 銷售演練 ${drills.length ? reset('drill', '最後一次演練') : ''}</h3>${drills.map(r => { const d = r.p; return d ? `<div class="card" style="border:1px solid var(--line)"><b>第 ${d.attempt} 次・${esc(d.surgery)}・${d.total} 分${d.bonus ? '＋' + d.bonus : ''}・${esc(d.decision)}</b> <span class="muted">${esc(r.at)}</span>
+    <h3>③ 銷售演練 ${drills.length ? reset('drill', '最後一次演練') : ''} <button class="btn noprint" style="height:32px;font-size:12px" id="hrAudio">補錄音並 AI 分析</button></h3>
+    ${recs.filter(r => r.part === 'drillAi' && r.p && !drills.some(dd => dd.p && dd.p.attempt === r.n)).map(r => `<div class="card" style="border:1px solid var(--line)"><b>人資補錄（第 ${r.n} 次演練，經理尚未送出）</b> <span class="muted">${esc(r.at)}</span>${hrAiTable(r.p)}
+      <table class="t">${(r.p.items || []).map((x, i) => `<tr><td>${i + 1}. ${esc(x.q)}<div class="muted" style="font-size:12px">${esc(x.reason || '')}${x.suggestion ? '・加強：' + esc(x.suggestion) : ''}</div></td><td>${esc(x.status || '')}</td><td class="num g">${x.aiPts}/${x.max}</td></tr>`).join('')}</table></div>`).join('')}${drills.map(r => { const d = r.p; return d ? `<div class="card" style="border:1px solid var(--line)"><b>第 ${d.attempt} 次・${esc(d.surgery)}・${d.total} 分${d.bonus ? '＋' + d.bonus : ''}・${esc(d.decision)}</b> <span class="muted">${esc(r.at)}</span>
       ${d.ai ? `<div class="cmt">AI 優點：${esc(d.ai.strengths || '')}\nAI 建議：${esc(d.ai.improve || '')}</div>` : '<p class="muted">（手動評分）</p>'}
       ${d.aiTotal != null ? `<div class="cmt">AI 建議總分 <b>${d.aiTotal}</b>　經理評分 <b>${d.total}</b>　差距 <b style="color:${Math.abs(d.total - d.aiTotal) >= 10 ? 'var(--bad)' : 'inherit'}">${d.total - d.aiTotal > 0 ? '+' : ''}${round05(d.total - d.aiTotal)}</b>（以經理分數為準）</div>` : ''}
-      <table class="t"><tr><th>題目</th><th>AI 判斷</th><th class="num">AI 分數</th><th class="num">經理分數</th></tr>${d.items.map((x, i) => { const diff = x.aiPts != null && x.pts !== x.aiPts; return `<tr style="${diff && Math.abs(x.pts - x.aiPts) >= 2 ? 'background:#FDF1E3' : ''}"><td>${i + 1}. ${esc(x.q)}${x.reason ? `<div class="muted" style="font-size:12px">原因：${esc(x.reason)}</div>` : ''}${x.suggestion ? `<div class="muted" style="font-size:12px">加強：${esc(x.suggestion)}</div>` : ''}</td>
-        <td>${esc(x.status || '—')}</td><td class="num">${x.aiPts ?? '—'}</td><td class="num g">${x.pts}/${x.max}${diff ? '<br><span class="pill ratio" style="font-size:11px">已調整</span>' : ''}</td></tr>`; }).join('')}</table>
+      ${hrAi(d.attempt) ? hrAiTable(hrAi(d.attempt)) : ''}
+      <table class="t"><tr><th>題目</th><th>AI 判斷</th><th class="num">AI 分數</th>${hrAi(d.attempt) ? '<th class="num">AI（人資補錄）</th>' : ''}<th class="num">經理分數</th></tr>${d.items.map((x, i) => { const diff = x.aiPts != null && x.pts !== x.aiPts; const h = hrAi(d.attempt) && (hrAi(d.attempt).items || [])[i]; return `<tr style="${diff && Math.abs(x.pts - x.aiPts) >= 2 ? 'background:#FDF1E3' : ''}"><td>${i + 1}. ${esc(x.q)}${x.reason ? `<div class="muted" style="font-size:12px">原因：${esc(x.reason)}</div>` : ''}${x.suggestion ? `<div class="muted" style="font-size:12px">加強：${esc(x.suggestion)}</div>` : ''}${h && h.reason ? `<div class="muted" style="font-size:12px;color:var(--navy)">人資補錄 AI：${esc(h.status)}・${esc(h.reason)}</div>` : ''}</td>
+        <td>${esc(x.status || '—')}</td><td class="num">${x.aiPts ?? '—'}</td>${hrAi(d.attempt) ? `<td class="num">${h ? h.aiPts : '—'}</td>` : ''}<td class="num g">${x.pts}/${x.max}${diff ? '<br><span class="pill ratio" style="font-size:11px">已調整</span>' : ''}</td></tr>`; }).join('')}</table>
       ${d.note ? `<div class="cmt">說明：${esc(d.note)}</div>` : ''}</div>` : ''; }).join('') || '<p class="muted">尚未進行</p>'}
     <h3>主管評語</h3>${p.commenters.map(em => { const c = cms.filter(r => r.email === em).pop(); return `<div class="cmt"><b>${esc(mgrName(em))}</b>　${c && c.p ? esc(c.p.text) : '<span class="muted">尚未填寫</span>'} ${c ? reset('comment', mgrName(em) + ' 評語', em) : ''}</div>`; }).join('')}
     <div class="noprint" style="margin-top:12px"><b>評語主管</b>：${A.data.managers.map(mm => `<label style="margin-right:10px;white-space:nowrap"><input type="checkbox" data-cmu value="${esc(mm.email)}" ${p.commenters.includes(mm.email) ? 'checked' : ''}> ${esc(mm.name)}</label>`).join('')}
@@ -698,6 +703,7 @@ function pbDetail(id) {
   </div>`;
   document.body.appendChild(m);
   $('#cl', m).onclick = () => m.remove();
+  $('#hrAudio', m).onclick = () => pbHrAudio(p, drills);
   $('#pr', m).onclick = () => { $('#printArea').innerHTML = `<div class="page">${$('#pbd', m).innerHTML}</div>`; setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
   m.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => { const [part, email] = b.dataset.rs.split('|'); if (!confirm('退回後主管可以重新填寫這個部分。確定？')) return; const r = await api('resetPbPart', { id, part, email }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); m.remove(); await loadData(); });
   if ($('#cmsave', m)) $('#cmsave', m).onclick = async () => { const list = [...m.querySelectorAll('[data-cmu]:checked')].map(i => i.value); const r = await api('updatePb', { id, commenters: list }); if (!r.ok) return toast(r.error, 'bad'); toast('已更新'); m.remove(); await loadData(); };
@@ -711,6 +717,45 @@ function pbDetail(id) {
     setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已結案'); m.remove(); await loadData();
   };
   if ($('#cancel', m)) $('#cancel', m).onclick = async () => { if (!confirm('取消這份考核？主管將看不到它。')) return; const r = await api('updatePb', { id, status: '已取消' }); if (!r.ok) return toast(r.error, 'bad'); m.remove(); await loadData(); };
+}
+function pbHrAudio(p, drills) {
+  const groups = [...new Set(A.data.pbbank.filter(b => b.type === '演練' && b.active).map(b => b.group))];
+  const lastD = drills.length ? drills[drills.length - 1].p : null;
+  const nOpts = [1, 2];
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box" style="max-width:520px"><b style="font-size:18px">補錄音並 AI 分析</b>
+    <p class="muted" style="line-height:1.7">結果只作對照，不會改動經理已送出的分數和處理方式。錄音不會保存。</p>
+    <div class="kv" style="grid-template-columns:90px 1fr"><label>第幾次</label><select id="an" class="input" style="height:40px">${nOpts.map(n => `<option value="${n}" ${lastD && lastD.attempt === n ? 'selected' : ''}>第 ${n} 次${n === 2 ? '（補考）' : ''}</option>`).join('')}</select>
+      <label>術式</label><select id="ag" class="input" style="height:40px">${groups.map(g => `<option ${lastD ? (lastD.surgery === g ? 'selected' : '') : (g.includes('抽脂') ? 'selected' : '')}>${esc(g)}</option>`).join('')}</select>
+      <label>錄音檔</label><input type="file" id="af" accept="audio/*"></div>
+    <div id="ar" style="margin-top:10px"></div>
+    <div class="actions" style="margin-top:12px"><button class="btn" id="ac">關閉</button><button class="btn primary" id="ago">AI 分析</button></div></div>`;
+  document.body.appendChild(m);
+  $('#ac', m).onclick = () => m.remove();
+  let result = null;
+  $('#ago', m).onclick = async ev => {
+    if (result) { // 第二次按 = 儲存
+      setBusy(ev.target, true, '儲存中…');
+      const r = await api('addPbAi', { id: p.id, n: Number($('#an', m).value), payload: await encryptFor(A.data.publicKey, result) });
+      setBusy(ev.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); m.remove(); document.querySelectorAll('.modal').forEach(x => x.remove()); await loadData(); return;
+    }
+    const f = $('#af', m).files[0]; if (!f) return toast('請選擇錄音檔', 'bad');
+    const surgery = $('#ag', m).value;
+    const qs = A.data.pbbank.filter(b => b.type === '演練' && b.group === surgery && b.active).sort((a, b) => a.order - b.order);
+    setBusy(ev.target, true, '轉檔中…');
+    try {
+      const w = await audioToWav(f);
+      if (w.b64.length > 45 * 1024 * 1024) { setBusy(ev.target, false); return toast('錄音太長，請剪短後再上傳', 'bad'); }
+      ev.target.textContent = 'AI 分析中（約 1 分鐘）…';
+      const r = await api('aiDrillAdmin', { id: p.id, surgery, audio: w.b64, mime: 'audio/wav' }, { timeout: 330000, retries: 0 });
+      setBusy(ev.target, false);
+      if (!r.ok) return toast(r.error, 'bad');
+      const items = qs.map((q, i) => { const it = (r.result.items || []).find(x => Number(x.no) === i + 1) || {}; return { q: q.q, max: q.pts, aiPts: Math.max(0, Math.min(q.pts, round05(Number(it.score) || 0))), status: it.status || '', reason: it.reason || '', suggestion: it.suggestion || '', evidence: it.evidence || '' }; });
+      result = { surgery, items, aiTotal: round05(items.reduce((s, x) => s + x.aiPts, 0)), strengths: r.result.strengths, improve: r.result.improve, seconds: Math.round(w.seconds), file: f.name, at: new Date().toISOString() };
+      $('#ar', m).innerHTML = `<div class="cmt">AI 總分 <b>${result.aiTotal}</b>\n優點：${esc(result.strengths || '')}\n建議：${esc(result.improve || '')}</div><table class="t">${items.map((x, i) => `<tr><td>${i + 1}. ${esc(x.q)}<div class="muted" style="font-size:12px">${esc(x.reason)}</div></td><td>${esc(x.status)}</td><td class="num g">${x.aiPts}/${x.max}</td></tr>`).join('')}</table>`;
+      ev.target.textContent = '儲存這份 AI 結果';
+    } catch (e) { setBusy(ev.target, false); toast('錄音轉檔失敗，請換一個檔案', 'bad'); }
+  };
 }
 function pbBankEdit() {
   const rows = JSON.parse(JSON.stringify(A.data.pbbank));
