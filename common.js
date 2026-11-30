@@ -102,8 +102,13 @@ function otherPoints(item, input) {
 function round1(n) { return Math.round(n * 10) / 10; }
 function behaviorScore(tpl, payload) {
   let sum = 0;
-  behaviorItems(tpl).forEach((it, i) => { const c = payload.cats?.[i]; if (c && c.score != null) sum += c.score / 20 * it.w; });
+  behaviorItems(tpl).forEach((it, i) => { const c = catOf(payload, it, i); if (c && c.score != null) sum += c.score / 20 * it.w; });
   return round1(sum);
+}
+// 依大類名稱對應分數（題目順序改了也不會錯），找不到才用順序
+function catOf(payload, it, i) {
+  const cs = payload?.cats || [];
+  return cs.find(c => c && c.name === it.name) || (cs[i] && !cs[i].name ? cs[i] : null) || null;
 }
 function adjOf(payload) {
   const b = Math.min(ADJ_CAP, (payload?.bonus || []).reduce((s, x) => s + (Number(x.pts) || 0), 0));
@@ -139,6 +144,36 @@ function computeEmployee(emp, tpl, r1, r2, kpi) {
   return out;
 }
 
+/* ---------------- 新人升正 ---------------- */
+const PB_BANDS = [
+  { tag: 'A', lo: 18, hi: 20, color: '#1E3A5F' },
+  { tag: 'B', lo: 16, hi: 17, color: '#3F6E9E' },
+  { tag: 'C', lo: 11, hi: 15, color: '#6B7A8F' },
+  { tag: 'D', lo: 0, hi: 10, color: '#C62828' }
+];
+// 錄音轉成 16kHz（長錄音 11kHz）單聲道 WAV，讓 Gemini 一定讀得懂
+async function audioToWav(blob) {
+  const buf = await blob.arrayBuffer();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  const decoded = await new Promise((res, rej) => ctx.decodeAudioData(buf.slice(0), res, rej));
+  ctx.close && ctx.close();
+  const rate = decoded.duration > 600 ? 11025 : 16000;
+  const len = Math.ceil(decoded.duration * rate);
+  const off = new OfflineAudioContext(1, len, rate);
+  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+  const rendered = await off.startRendering();
+  const pcm = rendered.getChannelData(0);
+  const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) out.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); out.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true);
+  out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i])); out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+  return { b64: b64.enc(out.buffer), seconds: decoded.duration };
+}
+function round05(n) { return Math.round(n * 2) / 2; }
+
 /* ---------------- 小工具 ---------------- */
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function $(sel, root = document) { return root.querySelector(sel); }
@@ -154,4 +189,4 @@ function setBusy(btn, busy, text) {
   else { btn.textContent = btn._t || btn.textContent; btn.disabled = false; }
 }
 
-if (typeof module !== 'undefined') module.exports = { tierFromPct, otherPoints, behaviorScore, adjOf, gradeOf, computeEmployee, createKeys, unlockPrivateKey, encryptFor, decryptWith, BANDS };
+if (typeof module !== 'undefined') module.exports = { catOf, round05, tierFromPct, otherPoints, behaviorScore, adjOf, gradeOf, computeEmployee, createKeys, unlockPrivateKey, encryptFor, decryptWith, BANDS };
