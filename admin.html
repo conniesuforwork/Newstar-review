@@ -122,7 +122,8 @@ async function decryptAll() {
   A.dec = {}; A.kpi = {};
   for (const r of A.data.records) { if (r.data) try { A.dec[r.id] = await decryptWith(A.key, r.data); } catch (e) { A.dec[r.id] = null; } }
   for (const k of A.data.kpi) { if (k.data) try { A.kpi[k.empId] = await decryptWith(A.key, k.data); } catch (e) {} }
-  A.months = {}; A.tg = {}; A.pbd = [];
+  A.months = {}; A.tg = {}; A.pbd = []; A.cs = {};
+  for (const c of A.data.cs || []) { try { A.cs[c.ym] = await decryptWith(A.key, c.data); } catch (e) {} }
   for (const mo of A.data.months || []) { try { A.months[mo.ym] = await decryptWith(A.key, mo.data); } catch (e) {} }
   for (const t of A.data.targets || []) { try { A.tg[t.year] = await decryptWith(A.key, t.data); } catch (e) {} }
   for (const [i, r] of (A.data.pbrec || []).entries()) { try { A.pbd[i] = await decryptWith(A.key, r.data); } catch (e) { A.pbd[i] = null; } }
@@ -154,12 +155,12 @@ function render() {
     <button id="rf" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">重新整理</button></span></div>
     <div class="sub">填寫期間 ${esc(c.start)} – ${esc(c.end)}・${c.isOpen ? '開放中' : c.beforeStart ? '尚未開放' : '已截止'}</div></div>
   <div class="lockbar"><span>已解鎖：資料只解密在這個分頁，關閉或閒置 10 分鐘就會上鎖。試算表裡仍是加密亂碼。</span></div>
-  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['pb', '新人升正' + (pbTodo ? `（${pbTodo}）` : '')], ['bank', '題庫'], ['emp', '員工名單'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['pb', '新人升正' + (pbTodo ? `（${pbTodo}）` : '')], ['bank', '題庫'], ['emp', '員工名單'], ['self', '人員自評'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   <div class="wrap wide" id="body"></div>`;
   $('#lk').onclick = () => lockNow('已上鎖');
   $('#rf').onclick = loadData;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; render(); });
-  ({ sum: tabSum, kpi: tabKpi, pb: tabPb, bank: tabBank, emp: tabEmp, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
+  ({ sum: tabSum, kpi: tabKpi, pb: tabPb, bank: tabBank, emp: tabEmp, self: tabSelf, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
 }
 
 function tabSum() {
@@ -277,7 +278,9 @@ function exportCsv(rows) {
 
 /* ===== 業績／KPI（月業績報表＋目標＋個人 KPI） ===== */
 const SRC = { '': '手動輸入', total: '總業績達成率（報表）', new: '新客業績達成率（報表）', old: '舊客業績達成率（報表）', closeRate: '新客成交率 ÷ 目標（報表）',
-  clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '舊客回購率 ÷ 目標（手動填實際值）', cash: '現金佔比 ÷ 目標（手動填實際值）' };
+  clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '舊客回購率 ÷ 目標（手動填實際值）', cash: '現金佔比 ÷ 目標（手動填實際值）',
+  csTeam: '約客目標：團隊總到診（客服數據）', csPersonal: '約客目標：個人 CON 數（客服數據）', convG: 'G Line 轉換率 ÷ 目標（客服數據）', convFBL: 'FB Line 轉換率 ÷ 目標（客服數據）', convFBM: 'FB 私訊轉換率 ÷ 目標（客服數據）' };
+const CS_SRC = ['csTeam', 'csPersonal', 'convG', 'convFBL', 'convFBM'], CS_POINTS = ['csTeam', 'csPersonal'];
 const KY = () => A.kyear || String(new Date().getFullYear());
 function monthsOf(year) { return Object.keys(A.months || {}).filter(k => k.startsWith(year + '-')).sort(); }
 function tgOf(year) { const t = (A.tg || {})[year] || {}; t.emp = t.emp || {}; t.clinic = t.clinic || {}; return t; }
@@ -298,6 +301,7 @@ function clinicMetric(name, year) {
 }
 const pctOf = (a, b) => (a == null || !b) ? null : Math.round(a / b * 1000) / 10;
 function sourceValue(e, it, year) {
+  if (CS_SRC.includes(it.source)) return csValue(e, it, year);
   const m = metricsFor(e, year);
   switch (it.source) {
     case 'total': return { v: pctOf(m.perf, m.nT + m.oT), txt: `${fmtW(m.perf)} ÷ ${fmtW(m.nT + m.oT)}` };
@@ -316,11 +320,11 @@ function fmtW(n) { return n ? (Math.round(n / 1000) / 10).toLocaleString() + ' �
 
 function tabKpi() {
   const sub = A.ksub || 'up';
-  $('#body').innerHTML = `<div class="filters">${[['up', '① 月業績報表'], ['tg', '② 業績目標'], ['per', '③ 個人 KPI 與計算']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}
+  $('#body').innerHTML = `<div class="filters">${[['up', '① 月業績報表'], ['tg', '② 業績目標'], ['cs', '③ 客服數據'], ['per', '④ 個人 KPI 與計算']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}
     <span style="flex:1"></span><label class="muted">年度 <select id="ky">${[2026, 2027, 2028].map(y => `<option ${String(y) === KY() ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div id="kb"></div>`;
   $('#body').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { A.ksub = b.dataset.sub; tabKpi(); });
   $('#ky').onchange = e => { A.kyear = e.target.value; tabKpi(); };
-  ({ up: kpiUpload, tg: kpiTargets, per: kpiPersons })[sub]();
+  ({ up: kpiUpload, tg: kpiTargets, cs: kpiCs, per: kpiPersons })[sub]();
 }
 
 /* -- ① 月業績報表上傳 -- */
@@ -409,7 +413,7 @@ function kpiTargets() {
   sums(); $('#kb').querySelectorAll('input').forEach(i => i.oninput = sums);
   $('#kb').querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { const [id, k] = b.dataset.fill.split('|'); const v = $(`[data-k="q|${CSS.escape(id)}|${k}"]`).value; $('#kb').querySelectorAll(`[data-k="m|${CSS.escape(id)}|${k}"]`).forEach(i => i.value = v); sums(); });
   $('#tsave').onclick = async ev => {
-    const nt = { emp: {}, clinic: {} };
+    const nt = { emp: {}, clinic: {}, cs: tgOf(y).cs };
     $('#kb').querySelectorAll('[data-k]').forEach(inp => {
       const p = inp.dataset.k.split('|'), v = inp.value.trim(); if (v === '') return; const n = Number(v); if (!isFinite(n)) return;
       if (p[0] === 'c') { (nt.clinic[p[1]] = nt.clinic[p[1]] || {})[inp.dataset.i] = n; }
@@ -436,8 +440,9 @@ function kpiPersons() {
         if (it.source) { const sv = sourceValue(e, it, y); v = sv.v; txt = sv.txt;
           if (it.source === 'repurchase' || it.source === 'cash') inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-man="${it.source}" value="${esc(man[it.source] ?? '')}" placeholder="實際%">`; }
         else { v = cur[it.name]; txt = it.conv === '達成率' ? '手動：輸入達成率 %' : '手動：輸入得分'; inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(v ?? '')}">`; }
-        const pts = it.source ? (v == null ? null : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
-        return `<tr><td>${esc(it.name)}</td><td>${it.w}</td><td class="muted" style="font-size:12px">${esc(SRC[it.source] || '')}<br>${esc(txt)}</td><td class="num">${inp || (v == null ? '—' : v + '%')}</td><td class="num g">${pts ?? '—'}</td></tr>`; }).join('')}</table></div>`; }).join('')}`;
+        const isPts = CS_POINTS.includes(it.source);
+        const pts = it.source ? (v == null ? null : isPts ? v : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
+        return `<tr><td>${esc(it.name)}</td><td>${it.w}</td><td class="muted" style="font-size:12px">${esc(SRC[it.source] || '')}<br>${esc(txt)}</td><td class="num">${inp || (v == null ? '—' : isPts ? '—' : v + '%')}</td><td class="num g">${pts ?? '—'}</td></tr>`; }).join('')}</table></div>`; }).join('')}`;
   $('#kb').querySelectorAll('input').forEach(i => i.oninput = () => { i.closest('[data-k]').dataset.dirty = '1'; });
   $('#recalc').onclick = async ev => {
     setBusy(ev.target, true, '計算中…'); let ok = 0;
@@ -456,6 +461,161 @@ function kpiPersons() {
     }
     setBusy(ev.target, false); toast(`已更新 ${ok} 位`); kpiPersons();
   };
+}
+
+/* ===== 客服數據（到診總表） ===== */
+const CS_DEF = { lowMonths: [6, 7, 8, 9], team: { low: [250, 301, 351], high: [280, 330, 380] }, personal: { low: [1, 81, 131], high: [1, 91, 141] }, conv: { G: 48, FBL: 36, FBM: 5 } };
+function csCfg(year) { const t = tgOf(year); return Object.assign(JSON.parse(JSON.stringify(CS_DEF)), t.cs || {}); }
+function csMonths(year) { return Object.keys(A.cs || {}).filter(k => k.startsWith(year + '-')).sort(); }
+function csMonthScore(n, tiers) { if (n == null) return null; return n >= tiers[2] ? 10 : n >= tiers[1] ? 9 : n >= tiers[0] && n > 0 ? 7 : 5; }
+function csValue(e, it, year) {
+  const cfg = csCfg(year), ms = csMonths(year);
+  if (it.source === 'csTeam' || it.source === 'csPersonal') {
+    const key = it.source === 'csTeam' ? 'team' : 'personal', nick = (e.nick || '').toLowerCase();
+    const scores = ms.map(ym => { const d = A.cs[ym], m = Number(ym.slice(5)); const n = key === 'team' ? d.team : (Object.entries(d.people || {}).find(([k]) => k.toLowerCase() === nick) || [])[1];
+      if (n == null || !d.team) return null; /* 當月團隊到診為 0 視為尚無資料 */ const tiers = cfg.lowMonths.includes(m) ? cfg[key].low : cfg[key].high; return { ym, n, s: csMonthScore(n, tiers) }; }).filter(Boolean);
+    if (!scores.length) return { v: null, txt: key === 'personal' && !nick ? '員工名單缺綽號，對不到到診總表' : '尚無客服數據' };
+    const avg = scores.reduce((a, x) => a + x.s, 0) / scores.length;
+    return { v: round1(avg / 10 * it.w), txt: `${scores.length} 個月平均 ${avg.toFixed(1)}／10（${scores.map(x => `${Number(x.ym.slice(5))}月 ${x.n}人→${x.s}`).join('、')}）` };
+  }
+  const k = { convG: 'G', convFBL: 'FBL', convFBM: 'FBM' }[it.source], lb = { G: 'G Line', FBL: 'FB Line', FBM: 'FB 私訊' }[k];
+  let ask = 0, vis = 0; ms.forEach(ym => { const s = (A.cs[ym].src || {})[k]; if (s) { ask += s.ask || 0; vis += s.visit || 0; } });
+  if (!ask) return { v: null, txt: `${lb} 尚無資料` };
+  const rate = vis / ask * 100, tgt = Number(cfg.conv[k]) || null;
+  return { v: pctOf(rate, tgt), txt: `${lb} ${vis}/${ask} = ${rate.toFixed(1)}% ÷ 目標 ${tgt ?? '—'}%` };
+}
+function parseCs(wb) {
+  const out = [];
+  wb.SheetNames.forEach(sn => {
+    const mt = /^(\d{2})(\d{2})到診總表$/.exec(sn.trim()); if (!mt) return;
+    const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
+    const norm = x => String(x ?? '').replace(/\s/g, '').toLowerCase();
+    let r0 = -1, c0 = -1;
+    for (let r = 0; r < Math.min(g.length, 10) && r0 < 0; r++) for (let c = 0; c < (g[r] || []).length; c++) if (norm(g[r][c]) === '來源') { r0 = r; c0 = c; break; }
+    if (r0 < 0) return;
+    const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
+    const d = { ym: `20${mt[1]}-${mt[2]}`, sheet: sn, src: {}, team: null, people: {} };
+    let totalRow = -1;
+    for (let r = r0 + 1; r < g.length; r++) {
+      const lb = norm((g[r] || [])[c0]);
+      const map = { 'gline': 'G', 'fbline': 'FBL', 'fb私訊': 'FBM' };
+      if (map[lb]) d.src[map[lb]] = { ask: num(g[r][c0 + 1]), visit: num(g[r][c0 + 2]) };
+      if (lb === '總數') { d.team = num(g[r][c0 + 2]); totalRow = r; break; }
+    }
+    if (totalRow >= 0) {
+      const hdrRow = g[r0] || [], nameRow = g[r0 - 1] || [];
+      for (let c = c0 + 5; c < nameRow.length; c++) {
+        const nm = String(nameRow[c] ?? '').trim(); if (!nm || norm(hdrRow[c]) !== '詢問') continue;
+        let con = -1; for (let j = c + 1; j <= c + 4; j++) if (/con/.test(norm(hdrRow[j]))) { con = j; break; }
+        if (con >= 0) d.people[nm] = num(g[totalRow][con]);
+      }
+    }
+    out.push(d);
+  });
+  return out;
+}
+function kpiCs() {
+  const y = KY(), cfg = csCfg(y), ms = csMonths(y);
+  const inp = (k, v, w = 70) => `<input class="input" style="height:36px;width:${w}px;padding:0 6px" inputmode="decimal" data-c="${k}" value="${v ?? ''}">`;
+  const nickOf = n => (A.data.allEmployees.find(e => (e.nick || '').toLowerCase() === n.toLowerCase()) || {}).name;
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳客服的「到診總表」Excel（整份檔案即可），系統只讀 ${y.slice(2)}01–${y.slice(2)}12 的「YYMM到診總表」分頁：G Line／FB Line／FB 私訊的詢問與到診、團隊總到診、每位客服的 CON 數。用<b>綽號</b>對人（KC、BT），對不到的（例如外包 Sandy）會略過。</div>
+  <div class="card"><input type="file" id="cf" accept=".xlsx,.xls"><div id="cpv" style="margin-top:10px"></div></div>
+  <div class="card"><b>${y} 年已上傳</b>${ms.length ? `<table class="t" style="margin-top:8px"><tr><th>月份</th><th>G Line</th><th>FB Line</th><th>FB 私訊</th><th>團隊到診</th><th>個人 CON</th><th></th></tr>
+    ${ms.map(ym => { const d = A.cs[ym], f = k => d.src[k] ? `${d.src[k].visit}/${d.src[k].ask}` : '—';
+      return `<tr><td><b>${ym}</b></td><td>${f('G')}</td><td>${f('FBL')}</td><td>${f('FBM')}</td><td>${d.team ?? '—'}</td><td>${Object.entries(d.people || {}).map(([k, v]) => `${esc(k)} ${v}${nickOf(k) ? '' : '（不考核）'}`).join('、')}</td><td><button class="btn warn" style="height:32px" data-del="${ym}">刪除</button></td></tr>`; }).join('')}</table>` : '<p class="muted">還沒有資料</p>'}</div>
+  <div class="card"><b>門檻與目標（${y}）</b>
+    <div class="kv" style="margin-top:10px;grid-template-columns:170px 1fr">
+      <label>低門檻月份</label><span>${inp('lowMonths', cfg.lowMonths.join(','), 140)} <span class="muted">用逗號分隔</span></span>
+      <label>客服主管（團隊總到診）</label><span>低門檻月份：一級 ${inp('team.low.0', cfg.team.low[0])} 二級 ${inp('team.low.1', cfg.team.low[1])} 三級 ${inp('team.low.2', cfg.team.low[2])}<br>其他月份：一級 ${inp('team.high.0', cfg.team.high[0])} 二級 ${inp('team.high.1', cfg.team.high[1])} 三級 ${inp('team.high.2', cfg.team.high[2])}</span>
+      <label>客服（個人 CON 數）</label><span>低門檻月份：一級 ${inp('personal.low.0', cfg.personal.low[0])} 二級 ${inp('personal.low.1', cfg.personal.low[1])} 三級 ${inp('personal.low.2', cfg.personal.low[2])}<br>其他月份：一級 ${inp('personal.high.0', cfg.personal.high[0])} 二級 ${inp('personal.high.1', cfg.personal.high[1])} 三級 ${inp('personal.high.2', cfg.personal.high[2])}</span>
+      <label>轉換率目標 %</label><span>G Line ${inp('conv.G', cfg.conv.G)} FB Line ${inp('conv.FBL', cfg.conv.FBL)} FB 私訊 ${inp('conv.FBM', cfg.conv.FBM)}</span></div>
+    <p class="muted">每月得分：未達一級 5、一級 7、二級 9、三級 10；全年平均後 ×配分。</p>
+    <button class="btn primary" id="csave">儲存門檻與目標</button></div>`;
+  $('#kb').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm(`刪除 ${b.dataset.del} 客服數據？`)) return; const r = await api('deleteCs', { ym: b.dataset.del }); if (!r.ok) return toast(r.error, 'bad'); delete A.cs[b.dataset.del]; kpiCs(); });
+  $('#csave').onclick = async ev => {
+    const c = JSON.parse(JSON.stringify(cfg));
+    $('#kb').querySelectorAll('[data-c]').forEach(i => { const k = i.dataset.c, v = i.value.trim();
+      if (k === 'lowMonths') { c.lowMonths = v.split(/[,，\s]+/).map(Number).filter(n => n >= 1 && n <= 12); return; }
+      const p = k.split('.'); let o = c; for (let j = 0; j < p.length - 1; j++) o = o[p[j]]; o[p[p.length - 1]] = Number(v) || 0; });
+    const t = JSON.parse(JSON.stringify(tgOf(y))); t.cs = c;
+    setBusy(ev.target, true); const r = await api('saveTargets', { year: y, payload: await encryptFor(A.data.publicKey, t) }); setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); A.tg[y] = t; toast('已儲存');
+  };
+  $('#cf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (typeof XLSX === 'undefined') return toast('Excel 讀取元件載入失敗，請重新整理', 'bad');
+    $('#cpv').innerHTML = '<p class="muted">讀取中…（檔案較大，可能要幾秒）</p>';
+    let list = [];
+    try {
+      const buf = await f.arrayBuffer();
+      const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames.filter(n => new RegExp('^' + y.slice(2) + '\\d{2}到診總表$').test(n.trim()));
+      if (names.length) list = parseCs(XLSX.read(buf, { type: 'array', sheets: names })).filter(d => d.ym.startsWith(y + '-'));
+    } catch (err) { return $('#cpv').innerHTML = '<p class="note bad">讀取失敗</p>'; }
+    if (!list.length) return $('#cpv').innerHTML = `<p class="note bad">找不到 ${y} 年的「YYMM到診總表」分頁</p>`;
+    $('#cpv').innerHTML = `<table class="t"><tr><th>月份</th><th>G Line</th><th>FB Line</th><th>FB 私訊</th><th>團隊到診</th><th>個人 CON</th></tr>${list.map(d => `<tr><td>${d.ym}${A.cs[d.ym] ? ' <span class="pill draft">覆蓋</span>' : ''}</td>
+      ${['G', 'FBL', 'FBM'].map(k => `<td>${d.src[k] ? d.src[k].visit + '/' + d.src[k].ask : '—'}</td>`).join('')}<td>${d.team ?? '—'}</td><td>${Object.entries(d.people).map(([k, v]) => `<span class="pill ${nickOf(k) ? 'done' : 'todo'}">${esc(k)}${nickOf(k) ? '→' + esc(nickOf(k)) : ''} ${v}</span>`).join(' ')}</td></tr>`).join('')}</table>
+      <button class="btn primary" id="csup" style="margin-top:10px">儲存這 ${list.length} 個月</button>`;
+    $('#csup').onclick = async ev => {
+      setBusy(ev.target, true, '儲存中…');
+      for (const d of list) { const r = await api('saveCs', { ym: d.ym, file: f.name, payload: await encryptFor(A.data.publicKey, d) }); if (!r.ok) { setBusy(ev.target, false); return toast(d.ym + '：' + r.error, 'bad'); } A.cs[d.ym] = d; }
+      setBusy(ev.target, false); toast('已儲存'); kpiCs();
+    };
+  };
+}
+
+/* ===== 人員自評 ===== */
+function selfUrl() { return location.href.replace(/admin\.html.*$/, 'self.html').replace(/[?#].*$/, ''); }
+function tabSelf() {
+  const w = A.data.selfWin, recs = A.data.self.filter(r => !r.test), tests = A.data.self.filter(r => r.test);
+  const elig = A.data.allEmployees.filter(e => e.status !== '離職' && e.join);
+  const by = {}; recs.forEach(r => by[r.empId] = r);
+  const sent = elig.filter(e => by[e.id] && by[e.id].status === '已送出').length, noMail = elig.filter(e => !e.email);
+  const s = A.data.settings;
+  $('#body').innerHTML = `<div class="stats"><div class="stat"><span>已送出</span><b>${sent} / ${elig.length}</b></div><div class="stat"><span>填寫中</span><b>${elig.filter(e => by[e.id] && by[e.id].status !== '已送出').length}</b></div>
+    <div class="stat"><span>缺 Email</span><b style="color:${noMail.length ? 'var(--bad)' : 'inherit'}">${noMail.length}</b></div><div class="stat"><span>狀態</span><b style="font-size:16px">${w.open ? '開放中' : w.before ? '尚未開放' : '已截止'}</b></div></div>
+  <div class="card"><div class="kv"><label>自評網址</label><span><a href="${esc(selfUrl())}" target="_blank">${esc(selfUrl())}</a></span>
+    <label for="ss1">開放時間</label><input id="ss1" class="input" style="height:42px" value="${esc(fmtSet(s['自評開始']))}">
+    <label for="ss2">截止時間</label><input id="ss2" class="input" style="height:42px" value="${esc(fmtSet(s['自評結束']))}"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn primary" id="swin" style="height:42px">儲存時間</button>
+      <button class="btn" id="stest" style="height:42px">開啟測試自評</button>${tests.length ? `<button class="btn warn" id="sdel" style="height:42px">刪除測試資料（${tests.length}）</button>` : ''}
+      <button class="btn" id="srem" style="height:42px">寄提醒給未送出的人</button><button class="btn" id="semail" style="height:42px">匯入員工 Email</button><input type="file" id="ef" accept=".xlsx,.xls" hidden>
+      <button class="btn" id="sprint" style="height:42px">列印全部已送出</button></div>
+    ${noMail.length ? `<p class="note bad" style="text-align:left">缺 Email（無法登入）：${esc(noMail.map(e => e.name).join('、'))}</p>` : ''}</div>
+  <div class="card"><b>題目</b><div id="sq">${A.data.selfQ.map((q, i) => `<div style="display:flex;gap:8px;margin-top:8px"><input class="input" style="height:40px;flex:1" data-qt="${i}" value="${esc(q.t)}"><input class="input" style="height:40px;flex:1" data-qh="${i}" value="${esc(q.hint)}" placeholder="提示（選填）"><button class="btn warn" style="height:40px" data-qd="${i}">刪除</button></div>`).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="qadd" style="height:40px">＋ 新增題目</button><button class="btn primary" id="qsave" style="height:40px">儲存題目</button></div>
+    <p class="muted">已送出的自評會保留當時的題目。</p></div>
+  <div class="tbl"><table class="t"><tr><th>員工</th><th>部門</th><th>狀態</th><th>時間</th><th></th></tr>
+  ${elig.map(e => { const r = by[e.id]; return `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.id)}</span>${e.email ? '' : ' <span class="pill back">缺 Email</span>'}</td><td>${esc(e.dept)}<br><span class="muted">${esc(e.template)}</span></td>
+    <td>${r ? `<span class="pill ${r.status === '已送出' ? 'done' : r.status === '已退回' ? 'back' : 'draft'}">${esc(r.status === '暫存' ? '填寫中' : r.status)}</span>` : '<span class="pill todo">未填寫</span>'}</td><td class="muted">${esc(r ? (r.submitted || r.at) : '')}</td>
+    <td>${r ? `<button class="btn" style="height:34px" data-sv="${esc(e.id)}">查看</button>` : ''} ${r && r.status === '已送出' ? `<button class="btn warn" style="height:34px" data-sr="${esc(e.id)}">退回</button>` : ''}</td></tr>`; }).join('')}</table></div>`;
+  const q = A.data.selfQ.map(x => ({ ...x }));
+  $('#sq').querySelectorAll('[data-qt]').forEach(i => i.oninput = () => q[i.dataset.qt].t = i.value);
+  $('#sq').querySelectorAll('[data-qh]').forEach(i => i.oninput = () => q[i.dataset.qh].hint = i.value);
+  $('#sq').querySelectorAll('[data-qd]').forEach(b => b.onclick = () => { q.splice(Number(b.dataset.qd), 1); A.data.selfQ = q; tabSelf(); });
+  $('#qadd').onclick = () => { q.push({ t: '', hint: '' }); A.data.selfQ = q; tabSelf(); };
+  $('#qsave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSelfQ', { rows: q }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); A.data.selfQ = r.selfQ; toast('題目已儲存'); };
+  $('#swin').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '自評開始': $('#ss1').value.trim(), '自評結束': $('#ss2').value.trim() } }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); await loadData(); };
+  $('#stest').onclick = async () => { const w2 = window.open('about:blank', '_blank'); const r = await api('selfTestToken'); if (!r.ok) { w2 && w2.close(); return toast(r.error, 'bad'); } const u = selfUrl() + '#t=' + r.token; if (w2) w2.location = u; else location.href = u; };
+  if ($('#sdel')) $('#sdel').onclick = async () => { if (!confirm('刪除所有測試自評？')) return; await api('deleteSelfTest'); await loadData(); };
+  $('#srem').onclick = async e => { if (!confirm('寄提醒信給所有還沒送出的人？')) return; setBusy(e.target, true); const r = await api('remindSelf', { url: selfUrl() }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast(`已寄 ${r.sent} 封${r.noMail.length ? `，${r.noMail.length} 位缺 Email` : ''}`); };
+  $('#semail').onclick = () => $('#ef').click();
+  $('#ef').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const wbE = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const g = XLSX.utils.sheet_to_json(wbE.Sheets[wbE.SheetNames[0]], { header: 1, defval: '' });
+    const h = (g[0] || []).map(x => String(x).trim()), ci = h.indexOf('工號'), ce = h.findIndex(x => /mail|信箱/i.test(x));
+    if (ci < 0 || ce < 0) return toast('找不到「工號」和「信箱／Email」欄位', 'bad');
+    const map = {}; g.slice(1).forEach(r => { if (r[ci] && /@/.test(String(r[ce]))) map[String(r[ci]).trim()] = String(r[ce]).trim(); });
+    const n = A.data.allEmployees.filter(x => map[x.id]).length;
+    if (!confirm(`檔案中有 ${Object.keys(map).length} 筆 Email，可對到員工名單 ${n} 位。確定匯入？`)) return;
+    const r = await api('saveEmails', { map }); if (!r.ok) return toast(r.error, 'bad'); toast(`已匯入 ${r.n} 位`); await loadData();
+  };
+  const view = (list) => list.map(r => `<div class="page"><div style="background:#0F1D33;color:#fff;padding:12px 16px;border-radius:8px"><div style="font-size:11px;color:#B8C7DE">欣莘醫美集團・2026 人員自評</div><b style="font-size:18px">${esc(r.name)}</b> ${esc(r.empId)}　送出 ${esc(r.submitted || '')}</div>
+    ${(r.content.q || A.data.selfQ).map((qq, i) => `<h3>${i + 1}. ${esc(qq.t)}</h3>${qq.hint ? `<div class="muted">${esc(qq.hint)}</div>` : ''}<div class="cmt">${esc((r.content.a || {})[qq.t] || '')}</div>`).join('')}</div>`).join('');
+  $('#body').querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { const r = by[b.dataset.sv]; const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+    m.innerHTML = `<div class="box detail" style="max-width:760px;margin:20px 0"><div style="text-align:right"><button class="btn" id="cl" style="height:36px">關閉</button></div>${view([r])}</div>`; document.body.appendChild(m); $('#cl', m).onclick = () => m.remove(); });
+  $('#body').querySelectorAll('[data-sr]').forEach(b => b.onclick = async () => { if (!confirm('退回後此員工可以重新修改並送出。確定？')) return; const r = await api('resetSelf', { empId: b.dataset.sr }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); await loadData(); });
+  $('#sprint').onclick = () => { const list = recs.filter(r => r.status === '已送出'); if (!list.length) return toast('還沒有人送出'); $('#printArea').innerHTML = view(list); setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
 }
 
 /* ===== 新人升正 ===== */
@@ -655,6 +815,7 @@ function empModal(e) {
       <label>工號</label><input class="input" style="height:40px" id="f_id" value="${esc(x.id)}">
       <label>姓名</label><input class="input" style="height:40px" id="f_name" value="${esc(x.name)}">
       <label>綽號</label><input class="input" style="height:40px" id="f_nick" value="${esc(x.nick)}" placeholder="業績報表上的名字，例：Peggy">
+      <label>個人 Email</label><input class="input" style="height:40px" id="f_email" value="${esc(x.email || '')}" placeholder="人員自評登入用">
       <label>部門</label><select class="input" style="height:40px" id="f_dept">${opt(['現場營業部', '護理部', '櫃台', '行政財務', '行銷部'], x.dept, true)}</select>
       <label>院區</label><select class="input" style="height:40px" id="f_clinic">${opt(['長安', '板橋', '新竹'], x.clinic, true)}</select>
       <label>職務模板</label><select class="input" style="height:40px" id="f_tpl">${opt(tps, x.template, true)}</select>
@@ -670,7 +831,7 @@ function empModal(e) {
   $('#s', m).onclick = async ev => {
     const g = id => $('#' + id, m).value.trim(), r2 = g('f_r2'), p1 = Number(g('f_p1')) || (r2 ? 70 : 100);
     const emp = { origId: e ? e.id : '', id: g('f_id'), name: g('f_name'), nick: g('f_nick'), dept: g('f_dept'), clinic: g('f_clinic'), template: g('f_tpl'), status: g('f_status'),
-      joined: g('f_joined').replace(/-/g, '/'), r1Name: g('f_r1'), r2Name: r2, p1, p2: r2 ? 100 - p1 : '', join: g('f_join') === '1' };
+      joined: g('f_joined').replace(/-/g, '/'), email: g('f_email'), r1Name: g('f_r1'), r2Name: r2, p1, p2: r2 ? 100 - p1 : '', join: g('f_join') === '1' };
     if (!emp.r1Name) return toast('請選第一評核人', 'bad');
     setBusy(ev.target, true); const r = await api('saveEmployee', { emp }); setBusy(ev.target, false);
     if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); m.remove(); await loadData();
