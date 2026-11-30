@@ -206,6 +206,8 @@ function renderForm() {
       <div><span>院區</span><b>${esc(a.clinic || '—')}</b></div>
       <div><span>您的角色</span><b style="color:var(--navy)">${roleTxt}</b></div>
     </div>
+    ${!isP && S.home.selfs && S.home.selfs[a.empId] ? `<details class="card" style="border:1px solid var(--line)"><summary style="cursor:pointer;font-weight:700;color:var(--navy)">查看 ${esc(a.name)} 的年度自評</summary>
+      ${(S.home.selfs[a.empId].q || []).map((q, i) => `<div style="margin-top:10px"><b>${i + 1}. ${esc(q.t)}</b><div class="cmt">${esc((S.home.selfs[a.empId].a || {})[q.t] || '')}</div></div>`).join('')}</details>` : ''}
     <div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.7">每一大類先<b>選最符合的等級描述</b>，再在區間內給分（0–20），系統自動換算成配分。選 A、D、E 時評語必填。</div>
     ${catHtml}
     ${first ? `<div class="card"><label for="self" style="font-weight:700;font-size:16px">自我期許及明年度規劃（必填）</label><div class="muted" style="margin:4px 0 8px">請於面談後，依員工所述代為填寫</div><textarea id="self" class="input" rows="4">${esc(d.self || '')}</textarea></div>
