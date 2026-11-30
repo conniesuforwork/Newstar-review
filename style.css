@@ -1,94 +1,87 @@
-<!doctype html>
-<html lang="zh-Hant">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>欣莘醫美集團｜年度人員自評</title>
-<meta name="robots" content="noindex,nofollow">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-<div id="app"></div>
-<script src="common.js"></script>
-<script>
-const app = document.getElementById('app');
-const TK = 'xs_self_token';
-let D = null, saveT = null;
-// 測試網址：self.html#t=xxxx
-(function () { const m = /#t=([\w-]+)/.exec(location.hash); if (m) { sessionStorage.setItem(TK, m[1]); sessionStorage.setItem('xs_self_test', '1'); history.replaceState(null, '', location.pathname); } })();
-async function sapi(action, data = {}, opt = {}) { sessionStorage.setItem('xs_token', sessionStorage.getItem(TK) || ''); const r = await api(action, data, { ...opt, noReload: true }); if (r.relogin) { sessionStorage.removeItem(TK); toast('登入已過期，請重新登入', 'bad'); viewLogin(); } return r; }
-
-function viewLogin() {
-  app.innerHTML = `<div class="topbar"><div class="brand">欣莘醫美集團</div><h1>年度人員自評</h1><div class="sub">請用工號與個人 Email 登入</div></div>
-  <div class="wrap center" style="max-width:440px"><div class="card">
-    <label class="muted" for="id">工號</label><input id="id" class="input" autocomplete="username" style="margin:6px 0 12px;text-transform:uppercase" placeholder="例：NASN052">
-    <label class="muted" for="em">個人 Email</label><input id="em" class="input" type="email" autocomplete="email" style="margin:6px 0 12px">
-    <button id="send" class="btn block">寄送驗證碼</button>
-    <div id="s2" class="hidden" style="margin-top:16px"><div class="muted" id="msg" style="margin-bottom:8px"></div>
-      <label class="muted" for="code">驗證碼</label><input id="code" class="input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="margin:6px 0 12px;letter-spacing:6px;font-size:20px">
-      <button id="go" class="btn primary block">登入</button></div></div>
-    <p class="note">工號或 Email 不對、收不到信，請聯繫人資</p></div>`;
-  $('#send').onclick = async e => {
-    const empId = $('#id').value.trim(), email = $('#em').value.trim();
-    if (!empId || !email) return toast('請輸入工號與 Email', 'bad');
-    setBusy(e.target, true, '寄送中…'); const r = await api('requestSelfOtp', { empId, email }); setBusy(e.target, false);
-    if (!r.ok) return toast(r.error, 'bad'); $('#msg').textContent = r.message; $('#s2').classList.remove('hidden'); $('#code').focus();
-  };
-  $('#go').onclick = async e => {
-    setBusy(e.target, true, '驗證中…'); const r = await api('verifySelfOtp', { empId: $('#id').value.trim(), code: $('#code').value.trim() }); setBusy(e.target, false);
-    if (!r.ok) return toast(r.error, 'bad'); sessionStorage.setItem(TK, r.token); sessionStorage.removeItem('xs_self_test'); load();
-  };
-}
-async function load() {
-  app.innerHTML = '<div class="wrap center"><p class="muted" style="text-align:center">載入中…</p></div>';
-  const r = await sapi('getSelf');
-  if (!r.ok) { if (!r.relogin) { sessionStorage.removeItem(TK); toast(r.error, 'bad'); viewLogin(); } return; }
-  D = r; render();
-}
-const dKey = () => `xs_selfdraft_${D.emp.id}_${D.test ? 't' : 'r'}`;
-function answers() {
-  const local = (() => { try { return JSON.parse(localStorage.getItem(dKey()) || 'null'); } catch (e) { return null; } })();
-  return Object.assign({}, (D.record && D.record.content && D.record.content.a) || {}, local || {});
-}
-function render() {
-  const w = D.win, rec = D.record, sent = rec && rec.status === '已送出';
-  const canEdit = !sent && (D.test || w.open);
-  const a = sent ? (rec.content.a || {}) : answers();
-  const qs = sent && rec.content.q ? rec.content.q : D.questions;
-  const filled = qs.filter(q => String(a[q.t] || '').trim()).length;
-  app.innerHTML = `${D.test ? '<div class="practice-bar"><b>測試模式</b><span>這是測試用的虛擬員工，資料不列入正式紀錄</span></div>' : ''}
-  <div class="topbar"><div class="brand">欣莘醫美集團・2026 年度人員自評</div>
-    <div style="display:flex;justify-content:space-between;align-items:center"><h1>${esc(D.emp.name)}</h1><button id="out" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">登出</button></div>
-    <div class="sub">${esc([D.emp.dept, D.emp.clinic, D.emp.template].filter(Boolean).join('・'))}・填寫期間 ${esc(w.start)} – ${esc(w.end)}</div></div>
-  <div class="wrap" style="max-width:760px">
-    ${sent ? `<div class="card" style="border:2px solid var(--ok)"><b style="color:var(--ok)">已送出</b><div class="muted">送出時間：${esc(rec.submitted)}。如需修改請聯繫人資。</div></div>` :
-      rec && rec.status === '已退回' ? '<div class="warnbox">人資已退回您的自評，請修改後再送出。</div>' :
-      !canEdit ? `<div class="card"><b>${w.before ? '自評尚未開放' : '自評已截止'}</b><div class="muted">填寫期間：${esc(w.start)} – ${esc(w.end)}</div></div>` :
-      '<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">請回顧今年的工作，具體寫下事情與結果。內容會自動暫存，可以分次填寫；<b>送出後就不能再修改</b>。你的直屬主管在年終考核時會看到這份自評。</div>'}
-    ${qs.map((q, i) => `<div class="card"><b style="font-size:17px">${i + 1}. ${esc(q.t)}</b>${q.hint ? `<div class="muted">${esc(q.hint)}</div>` : ''}
-      ${canEdit ? `<textarea class="input" rows="6" data-q="${esc(q.t)}" style="margin-top:8px">${esc(a[q.t] || '')}</textarea>` : `<div class="cmt" style="margin-top:8px;white-space:pre-wrap">${esc(a[q.t] || '') || '<span class="muted">（未填寫）</span>'}</div>`}</div>`).join('')}
-    ${canEdit ? `<div class="actions"><button id="save" class="btn">暫存</button><button id="sub" class="btn primary" ${filled < qs.length ? 'disabled' : ''}>確認送出</button></div>
-      <p class="note ${filled < qs.length ? 'bad' : ''}" id="nt">${filled < qs.length ? `還有 ${qs.length - filled} 題未填寫` : '送出後無法修改'}</p>` : ''}
-  </div>`;
-  $('#out').onclick = () => { sessionStorage.removeItem(TK); viewLogin(); };
-  if (!canEdit) return;
-  const collect = () => { const o = {}; app.querySelectorAll('[data-q]').forEach(t => o[t.dataset.q] = t.value); return o; };
-  const status = () => { const o = collect(), n = qs.filter(q => String(o[q.t] || '').trim()).length; $('#sub').disabled = n < qs.length;
-    $('#nt').className = 'note' + (n < qs.length ? ' bad' : ''); $('#nt').textContent = n < qs.length ? `還有 ${qs.length - n} 題未填寫` : '送出後無法修改'; };
-  const serverSave = async (quiet) => { const r = await sapi('saveSelf', { content: { a: collect() } }); if (!quiet) toast(r.ok ? '已暫存' : r.error, r.ok ? '' : 'bad'); };
-  app.querySelectorAll('[data-q]').forEach(t => t.oninput = () => { localStorage.setItem(dKey(), JSON.stringify(collect())); status(); clearTimeout(saveT); saveT = setTimeout(() => serverSave(true), 4000); });
-  $('#save').onclick = () => serverSave(false);
-  $('#sub').onclick = async e => {
-    if (!confirm('確定送出自評？送出後就不能再修改。')) return;
-    setBusy(e.target, true, '送出中…'); clearTimeout(saveT);
-    const r = await sapi('saveSelf', { content: { a: collect() }, submit: true }); setBusy(e.target, false);
-    if (!r.ok) return toast(r.error, 'bad');
-    localStorage.removeItem(dKey()); toast('已送出，謝謝！'); load();
-  };
-}
-if (sessionStorage.getItem(TK)) load(); else viewLogin();
-</script>
-</body>
-</html>
+/* 欣莘考核系統 共用樣式（深藍） */
+:root{--navy:#1E3A5F;--navy-d:#0F1D33;--tint:#E7ECF4;--ink:#1F2328;--mute:#5B616B;--line:#E6E4DF;--bg:#F6F5F2;--ok:#2E7D4F;--warn:#B45309;--bad:#C62828}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans TC',-apple-system,'PingFang TC','Microsoft JhengHei',sans-serif;font-size:15px;-webkit-text-size-adjust:100%}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--navy)}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+.topbar{background:var(--navy-d);color:#fff;padding:18px 20px}
+.topbar .brand{font-size:12px;letter-spacing:2px;color:#B8C7DE;font-weight:700}
+.topbar h1{margin:4px 0 2px;font-size:21px}
+.topbar .sub{font-size:13px;color:#B8C7DE}
+.practice-bar{background:var(--warn);color:#fff;padding:12px 20px}
+.practice-bar b{display:block;font-size:16px}
+.practice-bar span{font-size:12px;color:#FDE7CF}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px}
+.muted{color:var(--mute);font-size:13px}
+.btn{height:48px;padding:0 20px;border-radius:10px;border:1px solid var(--navy);background:#fff;color:var(--navy);font-weight:500}
+.btn.primary{background:var(--navy);color:#fff;font-weight:700}
+.btn.warn{border-color:var(--warn);color:var(--warn)}
+.btn.warn.primary{background:var(--warn);color:#fff}
+.btn:disabled{background:#9AA5B5;border-color:#9AA5B5;color:#fff;cursor:not-allowed}
+.btn.block{width:100%}
+.input{width:100%;height:48px;border:1px solid #D4D2CC;border-radius:10px;padding:0 14px;background:#fff;font-size:16px}
+textarea.input{height:auto;padding:12px;line-height:1.6;resize:vertical}
+.input:focus,.btn:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
+.pill{display:inline-block;font-size:12px;font-weight:500;padding:3px 10px;border-radius:12px;white-space:nowrap}
+.pill.todo{color:var(--mute);background:#EFEEEA}.pill.draft{color:var(--warn);background:#FDF1E3}.pill.done{color:var(--ok);background:#EAF4EE}.pill.back{color:var(--bad);background:#FDECEC}
+.pill.ratio{color:var(--navy);background:var(--tint);font-weight:700}
+.section-title{display:flex;justify-content:space-between;align-items:baseline;margin:18px 4px 8px}
+.section-title b{font-size:16px}
+.person{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:8px;border:0;width:100%;text-align:left;min-height:60px}
+.person .nm{font-weight:700}
+.person .meta{font-size:12px;color:var(--mute)}
+.grid2{display:grid;grid-template-columns:1fr;gap:8px}
+@media(min-width:760px){.grid2{grid-template-columns:1fr 1fr}}
+.info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;font-size:13px}
+@media(min-width:760px){.info{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.info span{display:block;color:var(--mute)}
+.info b{font-size:15px}
+.cat{background:#fff;border-radius:14px;margin-bottom:12px;overflow:hidden}
+.cat-head{display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border:0;width:100%;text-align:left;min-height:60px}
+.cat-head .t{flex:1;font-weight:700;font-size:16px}
+.cat-head .s{font-size:12px;color:var(--mute)}
+.cat-head .g{font-weight:700;color:var(--navy)}
+.cat-body{padding:0 16px 16px}
+.focus{font-size:12px;color:var(--mute);line-height:1.7;background:var(--bg);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.levels{display:grid;grid-template-columns:1fr;gap:8px}
+@media(min-width:900px){.levels{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.lv{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;text-align:left;display:flex;gap:10px;align-items:flex-start}
+@media(min-width:900px){.lv{flex-direction:column;min-height:130px}}
+.lv.on{border:2px solid var(--navy);background:#F3F6FA}
+.lv .tag{font-size:12px;font-weight:700;color:#fff;border-radius:6px;padding:2px 8px;flex:none}
+.lv .d{flex:1;font-size:13px;line-height:1.6}
+.lv .r{font-size:11px;color:var(--mute);white-space:nowrap}
+.scores{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sc{width:50px;height:46px;border-radius:8px;border:1px solid #D4D2CC;background:#fff;font-weight:700;font-size:16px}
+.sc.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.conv{font-size:12px;color:var(--mute);margin-top:6px}
+.cmt-label{display:block;font-size:12px;font-weight:500;margin:12px 0 4px;color:var(--mute)}
+.cmt-label.req{color:var(--bad)}
+.warnbox{font-size:13px;font-weight:700;color:var(--bad);background:#FDECEC;border-radius:8px;padding:10px 12px;line-height:1.6;margin:8px 0}
+.adj-row{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px}
+.stepper{display:flex;align-items:center;gap:10px;margin-top:8px}
+.stepper button{width:44px;height:44px;border-radius:8px;border:1px solid #D4D2CC;background:#fff;font-size:20px}
+.stepper .v{width:48px;text-align:center;font-size:18px;font-weight:700}
+.summary{background:var(--navy-d);color:#fff;border-radius:14px;padding:16px 18px;margin:14px 0}
+.summary .row{display:flex;justify-content:space-between;font-size:14px;padding:3px 0}
+.summary .row span{color:#B8C7DE}
+.summary .big{font-size:24px;font-weight:700}
+.actions{display:flex;gap:10px}
+.actions .btn{flex:1}
+.actions .btn.primary{flex:2}
+.note{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}
+.note.bad{color:var(--bad);font-weight:700}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(120px);background:var(--navy-d);color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;transition:transform .25s;z-index:50;max-width:90vw}
+#toast.show{transform:translateX(-50%) translateY(0)}
+#toast.bad{background:var(--bad)}
+.hidden{display:none!important}
+.center{min-height:70vh;display:flex;flex-direction:column;justify-content:center}
+.watermark{position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(-24deg,transparent 0 160px,rgba(180,83,9,.05) 160px 220px);z-index:0}
+.modal{position:fixed;inset:0;background:rgba(15,29,51,.45);display:flex;align-items:center;justify-content:center;z-index:40;padding:16px}
+.modal .box{background:#fff;border-radius:14px;padding:20px;max-width:420px;width:100%}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th{font-weight:500;color:var(--mute);text-align:left;padding:10px;border-bottom:1px solid var(--line);white-space:nowrap;font-size:12px}
+table.t td{padding:10px;border-bottom:1px solid #EFEEEA;vertical-align:top}
+@media print{.noprint{display:none!important}body{background:#fff}.card,.cat{break-inside:avoid;border:1px solid #ddd}.topbar,.summary{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
