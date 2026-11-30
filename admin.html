@@ -36,6 +36,7 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
 <body>
 <div id="app"></div>
 <div id="printArea"></div>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="common.js"></script>
 <script>
 const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
@@ -110,7 +111,7 @@ function viewUnlock() {
 }
 
 function lockNow(msg) {
-  A.key = null; A.dec = {}; A.kpi = {}; $('#printArea').innerHTML = '';
+  A.key = null; A.dec = {}; A.kpi = {}; A.months = {}; A.tg = {}; A.pbd = []; A.bedit = null; $('#printArea').innerHTML = '';
   document.querySelectorAll('.modal').forEach(m => m.remove());
   if (A.data) viewUnlock(); if (msg) toast(msg);
 }
@@ -121,6 +122,10 @@ async function decryptAll() {
   A.dec = {}; A.kpi = {};
   for (const r of A.data.records) { if (r.data) try { A.dec[r.id] = await decryptWith(A.key, r.data); } catch (e) { A.dec[r.id] = null; } }
   for (const k of A.data.kpi) { if (k.data) try { A.kpi[k.empId] = await decryptWith(A.key, k.data); } catch (e) {} }
+  A.months = {}; A.tg = {}; A.pbd = [];
+  for (const mo of A.data.months || []) { try { A.months[mo.ym] = await decryptWith(A.key, mo.data); } catch (e) {} }
+  for (const t of A.data.targets || []) { try { A.tg[t.year] = await decryptWith(A.key, t.data); } catch (e) {} }
+  for (const [i, r] of (A.data.pbrec || []).entries()) { try { A.pbd[i] = await decryptWith(A.key, r.data); } catch (e) { A.pbd[i] = null; } }
   bumpIdle();
 }
 
@@ -141,6 +146,7 @@ function mgrName(email) { const m = A.data.managers.find(x => x.email === email)
 function render() {
   const d = A.data, c = d.cycle;
   const fbNew = d.feedback.filter(f => f.status === '未處理').length;
+  const pbTodo = (d.pb || []).filter(p => p.status === '進行中' && !p.test).length;
   app.innerHTML = `
   <div class="topbar"><div class="brand">欣莘醫美集團・人資後台</div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1>${esc(c.name)}</h1>
@@ -148,12 +154,12 @@ function render() {
     <button id="rf" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">重新整理</button></span></div>
     <div class="sub">填寫期間 ${esc(c.start)} – ${esc(c.end)}・${c.isOpen ? '開放中' : c.beforeStart ? '尚未開放' : '已截止'}</div></div>
   <div class="lockbar"><span>已解鎖：資料只解密在這個分頁，關閉或閒置 10 分鐘就會上鎖。試算表裡仍是加密亂碼。</span></div>
-  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['pb', '新人升正' + (pbTodo ? `（${pbTodo}）` : '')], ['bank', '題庫'], ['emp', '員工名單'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   <div class="wrap wide" id="body"></div>`;
   $('#lk').onclick = () => lockNow('已上鎖');
   $('#rf').onclick = loadData;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; render(); });
-  ({ sum: tabSum, kpi: tabKpi, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
+  ({ sum: tabSum, kpi: tabKpi, pb: tabPb, bank: tabBank, emp: tabEmp, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
 }
 
 function tabSum() {
@@ -269,60 +275,419 @@ function exportCsv(rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-/* ===== 業績／KPI ===== */
-function tabKpi() {
-  const emps = A.data.employees.filter(e => otherItems(A.data.bank[e.template]).length);
-  const show = emps.filter(e => A.dept === '全部' || e.dept === A.dept);
-  const depts = ['全部', ...new Set(emps.map(e => e.dept).filter(Boolean))];
-  $('#body').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">
-    「達成率」項目輸入百分比數字（例：92.5），系統依 &lt;75% 5、75% 6、80% 7、85% 8、90% 9、95% 以上 10 換算；「分數」項目直接輸入得分（例：退費控管 4）。<br>儲存時在這台電腦加密後才送出，試算表只會看到亂碼。也可以從 Excel 複製「員工編號＋各項數字」整欄貼到下方批次匯入。</div>
-  <div class="filters">${depts.map(x => `<button class="chip ${A.dept === x ? 'on' : ''}" data-dept="${esc(x)}">${esc(x)}</button>`).join('')}<span style="flex:1"></span><button class="btn" id="bulk" style="height:40px">批次貼上</button><button class="btn primary" id="saveAll" style="height:40px">儲存有變更的</button></div>
-  ${show.map(e => { const items = otherItems(A.data.bank[e.template]), cur = A.kpi[e.id] || {};
-    return `<div class="card" data-k="${esc(e.id)}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}</span></b>
-      <span class="muted">${A.data.kpi.find(k => k.empId === e.id)?.at ? '上次更新 ' + esc(A.data.kpi.find(k => k.empId === e.id).at) : '尚未匯入'}</span></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:10px">
-      ${items.map(it => `<label style="font-size:12px;color:var(--mute)">${esc(it.name)}（${it.w} 分・${esc(it.conv || '分數')}）<input class="input" style="height:42px;margin-top:4px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(cur[it.name] ?? '')}" placeholder="${it.conv === '達成率' ? '達成率 %' : '0–' + it.w}"><span class="pv" style="font-size:12px;color:var(--navy)">${(() => { const p = otherPoints(it, cur[it.name]); return p == null ? '' : '→ ' + p + ' 分'; })()}</span></label>`).join('')}</div></div>`; }).join('') || '<div class="card muted">目前沒有需要業績／KPI 的模板</div>'}`;
-  $('#body').querySelectorAll('[data-dept]').forEach(b => b.onclick = () => { A.dept = b.dataset.dept; tabKpi(); });
-  $('#body').querySelectorAll('[data-k] input').forEach(inp => inp.oninput = () => {
-    const e = A.data.employees.find(x => x.id === inp.closest('[data-k]').dataset.k), it = otherItems(A.data.bank[e.template]).find(i => i.name === inp.dataset.item);
-    const p = otherPoints(it, inp.value.trim()); inp.nextElementSibling.textContent = p == null ? '' : '→ ' + p + ' 分'; inp.closest('[data-k]').dataset.dirty = '1';
-  });
-  $('#saveAll').onclick = async ev => {
-    const cards = [...$('#body').querySelectorAll('[data-k][data-dirty]')]; if (!cards.length) return toast('沒有變更');
-    setBusy(ev.target, true, `儲存中 0/${cards.length}`); let ok = 0;
-    for (const card of cards) {
-      const id = card.dataset.k, e = A.data.employees.find(x => x.id === id), obj = {};
-      card.querySelectorAll('input').forEach(i => { if (i.value.trim() !== '') obj[i.dataset.item] = Number(i.value.trim()); });
-      const r = await api('saveKpi', { empId: id, empName: e.name, payload: await encryptFor(A.data.publicKey, obj) });
-      if (r.ok) { ok++; A.kpi[id] = obj; delete card.dataset.dirty; } else toast(e.name + '：' + r.error, 'bad');
-      ev.target.textContent = `儲存中 ${ok}/${cards.length}`;
+/* ===== 業績／KPI（月業績報表＋目標＋個人 KPI） ===== */
+const SRC = { '': '手動輸入', total: '總業績達成率（報表）', new: '新客業績達成率（報表）', old: '舊客業績達成率（報表）', closeRate: '新客成交率 ÷ 目標（報表）',
+  clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '舊客回購率 ÷ 目標（手動填實際值）', cash: '現金佔比 ÷ 目標（手動填實際值）' };
+const KY = () => A.kyear || String(new Date().getFullYear());
+function monthsOf(year) { return Object.keys(A.months || {}).filter(k => k.startsWith(year + '-')).sort(); }
+function tgOf(year) { const t = (A.tg || {})[year] || {}; t.emp = t.emp || {}; t.clinic = t.clinic || {}; return t; }
+function metricsFor(e, year) {
+  const ms = monthsOf(year), t = tgOf(year), te = t.emp[e.id] || {};
+  const m = { perf: 0, newAmt: 0, newCnt: 0, deal: 0, months: 0, nT: 0, oT: 0 };
+  ms.forEach(ym => { let hit = false; Object.values(A.months[ym].clinics || {}).forEach(c => (c.rows || []).forEach(r => { if (r.empId === e.id) { m.perf += r.perf; m.newAmt += r.newAmt; m.newCnt += r.newCnt; m.deal += r.deal; hit = true; } })); if (hit) m.months++; });
+  for (let i = 1; i <= 12; i++) { const x = (te.m || {})[i] || {}; m.nT += (Number(x.n) || 0) * 1e4; m.oT += (Number(x.o) || 0) * 1e4; }
+  m.old = m.perf - m.newAmt; m.rate = m.newCnt ? m.deal / m.newCnt * 100 : null;
+  m.closeT = Number(te.close) || null; m.repT = Number(te.rep) || null; m.cashT = Number(te.cash) || null;
+  const man = (A.kpi[e.id] || {})._m || {}; m.rep = man.repurchase ?? null; m.cash = man.cash ?? null;
+  return m;
+}
+function clinicMetric(name, year) {
+  let total = 0, T = 0; monthsOf(year).forEach(ym => { const c = (A.months[ym].clinics || {})[name]; if (c) total += c.total || 0; });
+  const tc = tgOf(year).clinic[name] || {}; for (let i = 1; i <= 12; i++) T += (Number(tc[i]) || 0) * 1e4;
+  return { total, T };
+}
+const pctOf = (a, b) => (a == null || !b) ? null : Math.round(a / b * 1000) / 10;
+function sourceValue(e, it, year) {
+  const m = metricsFor(e, year);
+  switch (it.source) {
+    case 'total': return { v: pctOf(m.perf, m.nT + m.oT), txt: `${fmtW(m.perf)} ÷ ${fmtW(m.nT + m.oT)}` };
+    case 'new': return { v: pctOf(m.newAmt, m.nT), txt: `${fmtW(m.newAmt)} ÷ ${fmtW(m.nT)}` };
+    case 'old': return { v: pctOf(m.old, m.oT), txt: `${fmtW(m.old)} ÷ ${fmtW(m.oT)}` };
+    case 'closeRate': return { v: m.rate == null ? null : pctOf(m.rate, m.closeT), txt: `成交率 ${m.rate == null ? '—' : m.rate.toFixed(1) + '%'}（${m.deal}/${m.newCnt}）÷ 目標 ${m.closeT ?? '—'}%` };
+    case 'repurchase': return { v: pctOf(m.rep, m.repT), txt: `回購率 ${m.rep ?? '—'}% ÷ 目標 ${m.repT ?? '—'}%` };
+    case 'cash': return { v: pctOf(m.cash, m.cashT), txt: `現金佔比 ${m.cash ?? '—'}% ÷ 目標 ${m.cashT ?? '—'}%` };
+    default: {
+      const cl = it.source.startsWith('clinic:') ? it.source.slice(7) : e.clinic;
+      const c = clinicMetric(cl, year); return { v: pctOf(c.total, c.T), txt: `${cl}院區 ${fmtW(c.total)} ÷ ${fmtW(c.T)}` };
     }
-    setBusy(ev.target, false); toast(`已儲存 ${ok} 位`); const r = await api('adminData'); if (r.ok) A.data = r;
-  };
-  $('#bulk').onclick = bulkModal;
+  }
+}
+function fmtW(n) { return n ? (Math.round(n / 1000) / 10).toLocaleString() + ' 萬' : '0'; }
+
+function tabKpi() {
+  const sub = A.ksub || 'up';
+  $('#body').innerHTML = `<div class="filters">${[['up', '① 月業績報表'], ['tg', '② 業績目標'], ['per', '③ 個人 KPI 與計算']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}
+    <span style="flex:1"></span><label class="muted">年度 <select id="ky">${[2026, 2027, 2028].map(y => `<option ${String(y) === KY() ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div id="kb"></div>`;
+  $('#body').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { A.ksub = b.dataset.sub; tabKpi(); });
+  $('#ky').onchange = e => { A.kyear = e.target.value; tabKpi(); };
+  ({ up: kpiUpload, tg: kpiTargets, per: kpiPersons })[sub]();
 }
 
-function bulkModal() {
-  const m = document.createElement('div'); m.className = 'modal';
-  m.innerHTML = `<div class="box" style="max-width:640px"><b>批次貼上業績／KPI</b>
-    <p class="muted" style="line-height:1.7">從 Excel 複製含標題列的範圍貼上。第一欄是「員工編號」，其他欄標題要跟題庫的項目名稱一樣（例：年度業績達成率、KPI）。空白格不會覆蓋。</p>
-    <textarea id="bt" class="input" rows="8" placeholder="員工編號	年度業績達成率	KPI&#10;A001	92.5	16"></textarea>
-    <div id="bp" class="muted" style="margin:8px 0"></div>
-    <div class="actions"><button class="btn" id="bc">取消</button><button class="btn primary" id="bs">套用到畫面</button></div></div>`;
-  document.body.appendChild(m);
-  $('#bc', m).onclick = () => m.remove();
-  $('#bs', m).onclick = () => {
-    const rows = $('#bt', m).value.trim().split(/\r?\n/).map(l => l.split('\t').map(x => x.trim()));
-    if (rows.length < 2) return toast('至少要有標題列和一列資料', 'bad');
-    const head = rows[0]; let n = 0, miss = [];
-    A.dept = '全部'; tabKpi();
-    rows.slice(1).forEach(r => {
-      const card = $(`#body [data-k="${CSS.escape(r[0])}"]`); if (!card) { miss.push(r[0]); return; }
-      head.slice(1).forEach((h, j) => { const inp = card.querySelector(`input[data-item="${CSS.escape(h)}"]`); if (inp && r[j + 1] !== '' && r[j + 1] != null) { inp.value = r[j + 1].replace('%', ''); inp.dispatchEvent(new Event('input')); } });
-      n++;
+/* -- ① 月業績報表上傳 -- */
+function matchEmp(name) {
+  const n = String(name || '').trim().toLowerCase(); if (!n) return null;
+  return A.data.allEmployees.find(e => e.nick && e.nick.toLowerCase() === n) || A.data.allEmployees.find(e => e.name === name) || null;
+}
+function parseReport(wb, fileName) {
+  const out = [];
+  wb.SheetNames.forEach(sn => {
+    const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
+    for (let r = 0; r < g.length; r++) for (let c = 0; c < (g[r] || []).length; c++) {
+      if (String(g[r][c] ?? '').replace(/\s/g, '') !== '個人業績') continue;
+      const hdr = g[r].map(x => String(x ?? '').replace(/\s/g, ''));
+      const col = k => hdr.findIndex((x, i) => i >= c && x === k);
+      const ci = { perf: c, newCnt: col('新客總數'), deal: col('成交總數'), newAmt: col('新客成交總額') };
+      if (ci.newCnt < 0 || ci.deal < 0 || ci.newAmt < 0) continue;
+      let title = '';
+      for (let k = r - 1; k >= Math.max(0, r - 3) && !title; k--) for (let j = Math.max(0, c - 2); j <= c + 6; j++) { const t = String((g[k] || [])[j] ?? ''); if (/月/.test(t) && /(長安|板橋|新竹|忠孝)/.test(t)) { title = t; break; } }
+      const cm = /(長安|板橋|新竹|忠孝)/.exec(title), mm = /(\d{1,2})\s*月/.exec(title);
+      const blk = { sheet: sn, clinic: cm ? cm[1] : '', month: mm ? Number(mm[1]) : null, rows: [], total: 0 };
+      for (let k = r + 1; k < g.length; k++) {
+        const nm = String((g[k] || [])[c - 1] ?? '').trim(); if (!nm) break;
+        const num = j => Number(String((g[k] || [])[j] ?? 0).replace(/,/g, '')) || 0;
+        if (/總計|合計/.test(nm)) { blk.total = num(ci.perf); break; }
+        const e = matchEmp(nm);
+        blk.rows.push({ name: nm, empId: e ? e.id : '', empName: e ? e.name : '', perf: num(ci.perf), newCnt: num(ci.newCnt), deal: num(ci.deal), newAmt: num(ci.newAmt) });
+      }
+      if (!blk.total) blk.total = blk.rows.reduce((s, x) => s + x.perf, 0);
+      out.push(blk);
+    }
+  });
+  return out;
+}
+function kpiUpload() {
+  const y = KY(), ms = monthsOf(y);
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳每月的「業績報表」Excel（可一次選多個檔）。系統會自動找出「長安／板橋 X月份 業績報表」表格，用<b>綽號或姓名</b>對到員工。舊客業績＝個人業績－新客成交總額。資料加密後才儲存。</div>
+    <div class="card"><input type="file" id="xf" accept=".xlsx,.xls" multiple> <div id="pv" style="margin-top:12px"></div></div>
+    <div class="card"><b>${y} 年已上傳</b>${ms.length ? `<table class="t" style="margin-top:8px"><tr><th>月份</th><th>院區</th><th>人數</th><th>未對應</th><th>上傳時間</th><th></th></tr>
+      ${ms.map(ym => { const d = A.months[ym], meta = A.data.months.find(x => x.ym === ym) || {}; const cs = Object.entries(d.clinics || {});
+        return `<tr><td><b>${ym}</b></td><td>${cs.map(([k, c]) => `${k} ${fmtW(c.total)}`).join('<br>')}</td><td>${cs.reduce((s, [, c]) => s + c.rows.filter(r => r.empId).length, 0)}</td>
+        <td>${esc(cs.flatMap(([, c]) => c.rows.filter(r => !r.empId).map(r => r.name)).join('、')) || '—'}</td><td class="muted">${esc(meta.at || '')}</td><td><button class="btn warn" style="height:34px" data-del="${ym}">刪除</button></td></tr>`; }).join('')}</table>` : '<p class="muted">還沒有資料</p>'}
+      <p class="muted">「未對應」的人請到「員工名單」補上綽號，再重新上傳該月。客服、已離職的人可以忽略。</p></div>`;
+  $('#kb').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm(`刪除 ${b.dataset.del} 的業績資料？`)) return; const r = await api('deleteMonth', { ym: b.dataset.del }); if (!r.ok) return toast(r.error, 'bad'); delete A.months[b.dataset.del]; A.data.months = A.data.months.filter(x => x.ym !== b.dataset.del); kpiUpload(); });
+  $('#xf').onchange = async e => {
+    if (typeof XLSX === 'undefined') return toast('Excel 讀取元件載入失敗，請重新整理', 'bad');
+    const blocks = [];
+    for (const f of e.target.files) { try { const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }); parseReport(wb, f.name).forEach(b => blocks.push({ ...b, file: f.name })); } catch (err) { toast(f.name + ' 讀取失敗', 'bad'); } }
+    if (!blocks.length) return $('#pv').innerHTML = '<p class="note bad">找不到業績表格（需要有「個人業績」「新客總數」「成交總數」「新客成交總額」這幾個欄位）</p>';
+    const byYm = {};
+    blocks.forEach(b => { const ym = b.month ? `${y}-${String(b.month).padStart(2, '0')}` : '?'; (byYm[ym] = byYm[ym] || []).push(b); });
+    $('#pv').innerHTML = Object.entries(byYm).map(([ym, bs]) => `<div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${ym === '?' ? '月份？' : ym}</b>${ym === '?' ? `<select data-fixm>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1} 月</option>`).join('')}</select>` : ''}
+        ${A.months[ym] ? '<span class="pill draft">會覆蓋已上傳的資料</span>' : ''}<span style="flex:1"></span><button class="btn primary" style="height:36px" data-save="${ym}">儲存這個月</button></div>
+      ${bs.map(b => `<div style="margin-top:8px"><b>${esc(b.clinic || '院區？')}</b> <span class="muted">${esc(b.file)}／${esc(b.sheet)}・總計 ${fmtW(b.total)}</span>
+        <div style="font-size:12px;line-height:1.8">${b.rows.map(r => r.empId ? `<span class="pill done">${esc(r.name)}→${esc(r.empName)}</span>` : `<span class="pill back">${esc(r.name)}（未對應）</span>`).join(' ')}</div></div>`).join('')}</div>`).join('') + `<p class="muted">年份以上方選的「${y}」為準。</p>`;
+    $('#pv').querySelectorAll('[data-save]').forEach(btn => btn.onclick = async () => {
+      let ym = btn.dataset.save; const bs = byYm[ym];
+      if (ym === '?') ym = `${y}-${String(btn.parentElement.querySelector('[data-fixm]').value).padStart(2, '0')}`;
+      const clinics = {}; bs.forEach(b => { const k = b.clinic || '未知'; clinics[k] = { total: b.total, rows: b.rows }; });
+      setBusy(btn, true);
+      const r = await api('saveMonth', { ym, file: [...new Set(bs.map(b => b.file))].join('、'), payload: await encryptFor(A.data.publicKey, { ym, clinics }) });
+      setBusy(btn, false); if (!r.ok) return toast(r.error, 'bad');
+      A.months[ym] = { ym, clinics }; if (!A.data.months.find(x => x.ym === ym)) A.data.months.push({ ym, at: '剛剛' });
+      btn.textContent = '已儲存 ✓'; btn.disabled = true; toast(ym + ' 已儲存');
     });
-    m.remove(); toast(`已帶入 ${n} 位${miss.length ? `，找不到：${miss.join('、')}` : ''}，確認後按「儲存有變更的」`);
   };
+}
+
+/* -- ② 業績目標 -- */
+function kpiTargets() {
+  const y = KY(), t = JSON.parse(JSON.stringify(tgOf(y)));
+  const srcEmp = A.data.allEmployees.filter(e => e.status !== '離職' && (A.data.bankAll[e.template]?.items || []).some(i => ['total', 'new', 'old', 'closeRate', 'repurchase', 'cash'].includes(i.source)));
+  const clinics = ['長安', '板橋', '新竹'];
+  const mInputs = (key, i, val) => `<input class="input" style="height:34px;width:62px;padding:0 6px;font-size:13px" inputmode="decimal" data-k="${key}" data-i="${i}" value="${val ?? ''}">`;
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">業績目標以「萬」為單位（例：180 = 180 萬）。可以先在「每月」填一個數字按「套用 12 個月」，再個別修改不同的月份。成交率、回購率、現金佔比目標填百分比。資料加密儲存。</div>
+  <div class="card"><b>院區目標（店長、經理的院區業績用）</b><div style="overflow-x:auto"><table class="t"><tr><th>院區</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}</tr>
+    ${clinics.map(c => `<tr><td><b>${c}</b></td>${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('c|' + c, i + 1, (t.clinic[c] || {})[i + 1])}</td>`).join('')}</tr>`).join('')}</table></div></div>
+  ${srcEmp.map(e => { const te = t.emp[e.id] || {}, m = te.m || {}; return `<div class="card" data-e="${esc(e.id)}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}</span></b><span style="flex:1"></span>
+      <label class="muted">成交率% ${mInputs('r|' + e.id + '|close', 0, te.close)}</label><label class="muted">回購率% ${mInputs('r|' + e.id + '|rep', 0, te.rep)}</label><label class="muted">現金佔比% ${mInputs('r|' + e.id + '|cash', 0, te.cash)}</label></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class="t"><tr><th></th><th>每月</th><th></th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}<th>全年</th></tr>
+      ${[['n', '新客'], ['o', '舊客']].map(([k, lb]) => `<tr><td>${lb}</td><td>${mInputs('q|' + e.id + '|' + k, 0, '')}</td><td><button class="btn" style="height:30px;font-size:12px;padding:0 8px" data-fill="${esc(e.id)}|${k}">套用 12 個月</button></td>
+        ${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('m|' + e.id + '|' + k, i + 1, (m[i + 1] || {})[k])}</td>`).join('')}<td class="g" data-sum="${esc(e.id)}|${k}"></td></tr>`).join('')}</table></div></div>`; }).join('')}
+  <button class="btn primary" id="tsave">儲存 ${y} 年目標</button>`;
+  const sums = () => $('#kb').querySelectorAll('[data-sum]').forEach(td => { const [id, k] = td.dataset.sum.split('|'); let s = 0; $('#kb').querySelectorAll(`[data-k="m|${CSS.escape(id)}|${k}"]`).forEach(i => s += Number(i.value) || 0); td.textContent = s ? s + ' 萬' : ''; });
+  sums(); $('#kb').querySelectorAll('input').forEach(i => i.oninput = sums);
+  $('#kb').querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { const [id, k] = b.dataset.fill.split('|'); const v = $(`[data-k="q|${CSS.escape(id)}|${k}"]`).value; $('#kb').querySelectorAll(`[data-k="m|${CSS.escape(id)}|${k}"]`).forEach(i => i.value = v); sums(); });
+  $('#tsave').onclick = async ev => {
+    const nt = { emp: {}, clinic: {} };
+    $('#kb').querySelectorAll('[data-k]').forEach(inp => {
+      const p = inp.dataset.k.split('|'), v = inp.value.trim(); if (v === '') return; const n = Number(v); if (!isFinite(n)) return;
+      if (p[0] === 'c') { (nt.clinic[p[1]] = nt.clinic[p[1]] || {})[inp.dataset.i] = n; }
+      if (p[0] === 'r') { (nt.emp[p[1]] = nt.emp[p[1]] || {})[p[2]] = n; }
+      if (p[0] === 'm') { const te = (nt.emp[p[1]] = nt.emp[p[1]] || {}); te.m = te.m || {}; (te.m[inp.dataset.i] = te.m[inp.dataset.i] || {})[p[2]] = n; }
+    });
+    setBusy(ev.target, true);
+    const r = await api('saveTargets', { year: y, payload: await encryptFor(A.data.publicKey, nt) });
+    setBusy(ev.target, false); if (!r.ok) return toast(r.error, 'bad');
+    A.tg[y] = nt; toast('目標已儲存');
+  };
+}
+
+/* -- ③ 個人 KPI -- */
+function kpiPersons() {
+  const y = KY();
+  const emps = A.data.employees.filter(e => otherItems(A.data.bank[e.template]).length);
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">標示「報表」的項目由月業績與目標自動計算；回購率、現金佔比請填<b>實際值（%）</b>；其他手動項目照舊填達成率或分數。<br>改完按「重新計算並儲存全部」，總表才會更新。</div>
+    <button class="btn primary" id="recalc" style="margin-bottom:12px">重新計算並儲存全部（${y}）</button>
+    ${emps.map(e => { const items = otherItems(A.data.bank[e.template]), cur = A.kpi[e.id] || {}, man = cur._m || {};
+      return `<div class="card" data-k="${esc(e.id)}"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}</span></b>
+      <table class="t" style="margin-top:8px"><tr><th>項目</th><th>配分</th><th>來源／計算</th><th class="num">達成率／輸入</th><th class="num">得分</th></tr>
+      ${items.map(it => { let v, txt, inp = '';
+        if (it.source) { const sv = sourceValue(e, it, y); v = sv.v; txt = sv.txt;
+          if (it.source === 'repurchase' || it.source === 'cash') inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-man="${it.source}" value="${esc(man[it.source] ?? '')}" placeholder="實際%">`; }
+        else { v = cur[it.name]; txt = it.conv === '達成率' ? '手動：輸入達成率 %' : '手動：輸入得分'; inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(v ?? '')}">`; }
+        const pts = it.source ? (v == null ? null : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
+        return `<tr><td>${esc(it.name)}</td><td>${it.w}</td><td class="muted" style="font-size:12px">${esc(SRC[it.source] || '')}<br>${esc(txt)}</td><td class="num">${inp || (v == null ? '—' : v + '%')}</td><td class="num g">${pts ?? '—'}</td></tr>`; }).join('')}</table></div>`; }).join('')}`;
+  $('#kb').querySelectorAll('input').forEach(i => i.oninput = () => { i.closest('[data-k]').dataset.dirty = '1'; });
+  $('#recalc').onclick = async ev => {
+    setBusy(ev.target, true, '計算中…'); let ok = 0;
+    for (const e of emps) {
+      const card = $(`#kb [data-k="${CSS.escape(e.id)}"]`), items = otherItems(A.data.bank[e.template]);
+      const rec = { _m: { ...((A.kpi[e.id] || {})._m || {}) }, _year: y, _at: new Date().toISOString() };
+      card.querySelectorAll('[data-man]').forEach(i => { const v = i.value.trim(); if (v === '') delete rec._m[i.dataset.man]; else rec._m[i.dataset.man] = Number(v); });
+      A.kpi[e.id] = { ...(A.kpi[e.id] || {}), _m: rec._m };
+      items.forEach(it => {
+        if (it.source) { const v = sourceValue(e, it, y).v; if (v != null) rec[it.name] = v; }
+        else { const i = card.querySelector(`[data-item="${CSS.escape(it.name)}"]`); const v = i ? i.value.trim() : ''; if (v !== '') rec[it.name] = Number(v); }
+      });
+      const r = await api('saveKpi', { empId: e.id, empName: e.name, payload: await encryptFor(A.data.publicKey, rec) });
+      if (r.ok) { ok++; A.kpi[e.id] = rec; } else toast(e.name + '：' + r.error, 'bad');
+      ev.target.textContent = `儲存中 ${ok}/${emps.length}`;
+    }
+    setBusy(ev.target, false); toast(`已更新 ${ok} 位`); kpiPersons();
+  };
+}
+
+/* ===== 新人升正 ===== */
+function pbRecsOf(id) { return A.data.pbrec.map((r, i) => ({ ...r, p: A.pbd[i] })).filter(r => r.id === id); }
+function tabPb() {
+  const sub = A.psub || 'list';
+  $('#body').innerHTML = `<div class="filters">${[['list', '升正考核'], ['bank', '升正題庫']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}</div><div id="pb"></div>`;
+  $('#body').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { A.psub = b.dataset.sub; tabPb(); });
+  sub === 'list' ? pbList() : pbBankEdit();
+}
+function pbList() {
+  const mg = A.data.managers.filter(m => m.active);
+  const emps = A.data.allEmployees.filter(e => e.status !== '離職');
+  const list = A.data.pb.slice().reverse();
+  const chip = (ok, t) => `<span class="pill ${ok ? 'done' : 'todo'}">${t}</span>`;
+  $('#pb').innerHTML = `<div class="card"><b style="font-size:16px">建立升正考核</b>
+    <div class="kv" style="margin-top:10px"><label>類型</label><span><button class="chip on" data-k="real">正式</button> <button class="chip" data-k="test">測試（虛擬新人，不列入紀錄）</button></span>
+      <label>新人</label><span id="who"><select id="emp" class="input" style="height:42px">${emps.filter(e => e.template === '諮詢師').concat(emps.filter(e => e.template !== '諮詢師')).map(e => `<option value="${esc(e.id)}">${esc(e.name)} ${esc(e.nick)}（${esc(e.clinic || '')}${esc(e.template)}，到職 ${esc(e.joined)}）</option>`).join('')}</select></span>
+      <label>評分主管</label><select id="scorer" class="input" style="height:42px">${mg.map(m => `<option value="${esc(m.email)}" ${/經理/.test(m.title) ? 'selected' : ''}>${esc(m.name)}（${esc(m.title)}）</option>`).join('')}</select>
+      <label>評語主管</label><span id="cm">${mg.map(m => `<label style="margin-right:12px;white-space:nowrap"><input type="checkbox" value="${esc(m.email)}"> ${esc(m.name)}</label>`).join('')}</span>
+      <label>寄通知</label><label><input type="checkbox" id="nt" checked> 建立後寄信通知評分主管</label></div>
+    <button class="btn primary" id="mk" style="margin-top:12px">建立</button></div>
+  <div class="tbl"><table class="t"><tr><th>新人</th><th>建立</th><th>狀態</th><th>進度</th><th></th></tr>
+  ${list.map(p => { const g = p.prog || {}; return `<tr><td><b>${p.test ? '【測試】' : ''}${esc(p.name)}</b><br><span class="muted">${esc(p.clinic)} ${esc(p.type)}・評分 ${esc(mgrName(p.scorer))}</span></td><td class="muted">${esc(p.created)}</td>
+    <td><span class="pill ${p.status === '已完成' ? 'done' : p.status === '已取消' ? 'back' : 'draft'}">${esc(p.status)}</span></td>
+    <td>${chip(g.review, '期滿')} ${chip(g.examGrade, g.examAns && !g.examGrade ? '筆試待評' : '筆試')} ${chip(g.drill, '演練' + (g.drill ? ' ×' + g.drill : ''))} ${chip(p.commenters.every(c => (g.comments || {})[c]), '評語 ' + Object.keys(g.comments || {}).length + '/' + p.commenters.length)} ${chip(g.hr, 'HR')}</td>
+    <td style="white-space:nowrap"><button class="btn" style="height:34px" data-v="${esc(p.id)}">查看／確認</button> ${p.test ? `<button class="btn warn" style="height:34px" data-x="${esc(p.id)}">刪除</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">還沒有升正考核</td></tr>'}</table></div>`;
+  let mode = 'real';
+  const setDefaultCm = () => { const e = A.data.allEmployees.find(x => x.id === $('#emp')?.value); const want = e ? [e.r1, e.r2].filter(Boolean) : []; $('#cm').querySelectorAll('input').forEach(i => i.checked = want.includes(i.value) || i.value === $('#scorer').value); };
+  $('#pb').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { mode = b.dataset.k; $('#pb').querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x === b));
+    $('#who').innerHTML = mode === 'test' ? '<input id="tname" class="input" style="height:42px" value="測試新人">' : $('#who').dataset.html; if (mode === 'real') { $('#emp').onchange = setDefaultCm; setDefaultCm(); } });
+  $('#who').dataset.html = $('#who').innerHTML; $('#emp').onchange = setDefaultCm; $('#scorer').onchange = setDefaultCm; setDefaultCm();
+  $('#mk').onclick = async e => {
+    const commenters = [...$('#cm').querySelectorAll('input:checked')].map(i => i.value);
+    if (!commenters.length) return toast('請至少勾選一位評語主管', 'bad');
+    setBusy(e.target, true);
+    const r = await api('createPb', { test: mode === 'test', empId: $('#emp')?.value, name: $('#tname')?.value, scorer: $('#scorer').value, commenters, notify: $('#nt').checked, type: '諮詢師' });
+    setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad');
+    toast('已建立'); await loadData(); A.tab = 'pb'; render();
+  };
+  $('#pb').querySelectorAll('[data-x]').forEach(b => b.onclick = async () => { if (!confirm('刪除這份測試考核與它的所有紀錄？')) return; const r = await api('deletePb', { id: b.dataset.x }); if (!r.ok) return toast(r.error, 'bad'); await loadData(); });
+  $('#pb').querySelectorAll('[data-v]').forEach(b => b.onclick = () => pbDetail(b.dataset.v));
+}
+function pbDetail(id) {
+  const p = A.data.pb.find(x => x.id === id), recs = pbRecsOf(id), g = p.prog || {};
+  const last = part => recs.filter(r => r.part === part).pop();
+  const rv = last('review')?.p, ea = last('examAns')?.p, eg = last('examGrade')?.p, drills = recs.filter(r => r.part === 'drill'), cms = recs.filter(r => r.part === 'comment'), hr = last('hr')?.p;
+  const st = A.data.settings, passLines = { form: Number(st['升正期滿合格']) || 90, exam: Number(st['升正筆試合格']) || 80, drill: Number(st['升正演練合格']) || 80 };
+  const ok = v => v ? '<b style="color:var(--ok)">合格</b>' : '<b style="color:var(--bad)">不合格</b>';
+  const drillOk = dp => dp && (dp.final >= dp.passLine || ['通過', '加分通過', '直接通過'].includes(dp.decision));
+  const lastDrill = drills.length ? drills[drills.length - 1].p : null;
+  const allPass = rv && rv.pass && eg && eg.pass && drillOk(lastDrill);
+  const reset = (part, label, email) => `<button class="btn warn noprint" style="height:32px;font-size:12px" data-rs="${part}|${email || ''}">退回「${label}」讓主管重填</button>`;
+  const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+  m.innerHTML = `<div class="box detail" style="max-width:980px;margin:20px 0" id="pbd">
+    <div style="display:flex;justify-content:space-between;gap:8px"><div><b style="font-size:20px">${p.test ? '【測試】' : ''}${esc(p.name)}・升正考核</b><div class="muted">${esc([p.clinic, p.type, p.joined && '到職 ' + p.joined, '建立 ' + p.created].filter(Boolean).join('・'))}</div></div>
+      <span class="noprint"><button class="btn" id="pr" style="height:40px">列印／PDF</button> <button class="btn" id="cl" style="height:40px">關閉</button></span></div>
+    <div class="summary"><div class="row"><span>① 試用期滿考核（≥${passLines.form} 且無 D）</span><b>${rv ? `${rv.total} 分　${ok(rv.pass)}` : '未完成'}</b></div>
+      <div class="row"><span>② 筆試（≥${passLines.exam}）</span><b>${eg ? `${eg.total} 分　${ok(eg.pass)}` : ea ? '已交卷・待評分' : '未完成'}</b></div>
+      <div class="row"><span>③ 銷售演練（≥${passLines.drill}）</span><b>${lastDrill ? `${lastDrill.total}${lastDrill.bonus ? '+' + lastDrill.bonus : ''} 分・${esc(lastDrill.decision)}　${ok(drillOk(lastDrill))}` : '未完成'}</b></div>
+      <div class="row"><span>三關結果</span><b class="big">${rv && eg && lastDrill ? (allPass ? '全部合格' : '有未合格') : '尚未完成'}</b></div></div>
+    <h3>① 試用期滿考核 ${rv ? reset('review', '試用期滿') : ''}</h3>${rv ? `<table class="t">${rv.items.map(x => `<tr><td>${esc(x.name)}</td><td>${x.level != null ? PB_BANDS[x.level].tag : '—'}</td><td class="num g">${x.score}</td></tr>`).join('')}
+      <tr><td colspan="2">出勤：${esc(rv.attendance)}　建議：<b>${esc(rv.suggest)}${rv.extendMonths ? ' ' + rv.extendMonths + ' 個月' : ''}</b></td><td class="num g">${rv.total}</td></tr></table>` : '<p class="muted">尚未送出</p>'}
+    <h3>② 筆試 ${ea ? reset('examAns', '筆試（含作答）') : ''} ${eg ? reset('examGrade', '筆試評分') : ''}</h3>${eg ? `<table class="t">${eg.items.map((x, i) => `<tr><td style="max-width:480px"><b>${i + 1}. ${esc(x.q)}</b><div class="cmt">${esc(x.a) || '（未作答）'}</div></td><td>${esc(x.mode)}</td><td class="num g">${x.pts}/${x.max}</td></tr>`).join('')}</table>
+      ${(eg.free || []).map(x => `<div class="cmt"><b>${esc(x.q)}</b>（不計分）\n${esc(x.a)}</div>`).join('')}` : ea ? `<p class="muted">已交卷（用時 ${ea.usedMin} 分鐘${ea.auto ? '，時間到自動交卷' : ''}），等待評分</p>${ea.qs.map(x => `<div class="cmt"><b>${esc(x.q)}</b>\n${esc(x.a) || '（未作答）'}</div>`).join('')}` : '<p class="muted">尚未作答</p>'}
+    <h3>③ 銷售演練 ${drills.length ? reset('drill', '最後一次演練') : ''}</h3>${drills.map(r => { const d = r.p; return d ? `<div class="card" style="border:1px solid var(--line)"><b>第 ${d.attempt} 次・${esc(d.surgery)}・${d.total} 分${d.bonus ? '＋' + d.bonus : ''}・${esc(d.decision)}</b> <span class="muted">${esc(r.at)}</span>
+      ${d.ai ? `<div class="cmt">AI 優點：${esc(d.ai.strengths || '')}\nAI 建議：${esc(d.ai.improve || '')}</div>` : '<p class="muted">（手動評分）</p>'}
+      <table class="t">${d.items.map((x, i) => `<tr><td>${i + 1}. ${esc(x.q)}${x.reason ? `<div class="muted" style="font-size:12px">原因：${esc(x.reason)}</div>` : ''}${x.suggestion ? `<div class="muted" style="font-size:12px">加強：${esc(x.suggestion)}</div>` : ''}</td><td>${esc(x.status || '')}</td><td class="num g">${x.pts}/${x.max}</td></tr>`).join('')}</table>
+      ${d.note ? `<div class="cmt">說明：${esc(d.note)}</div>` : ''}</div>` : ''; }).join('') || '<p class="muted">尚未進行</p>'}
+    <h3>主管評語</h3>${p.commenters.map(em => { const c = cms.filter(r => r.email === em).pop(); return `<div class="cmt"><b>${esc(mgrName(em))}</b>　${c && c.p ? esc(c.p.text) : '<span class="muted">尚未填寫</span>'} ${c ? reset('comment', mgrName(em) + ' 評語', em) : ''}</div>`; }).join('')}
+    <div class="noprint" style="margin-top:12px"><b>評語主管</b>：${A.data.managers.map(mm => `<label style="margin-right:10px;white-space:nowrap"><input type="checkbox" data-cmu value="${esc(mm.email)}" ${p.commenters.includes(mm.email) ? 'checked' : ''}> ${esc(mm.name)}</label>`).join('')}
+      <button class="btn" style="height:32px" id="cmsave">更新評語主管</button></div>
+    <h3>HR 最終確認</h3>${hr ? `<div class="cmt"><b>${esc(hr.result)}${hr.months ? ' ' + hr.months + ' 個月' : ''}</b>　${esc(hr.note || '')}\n確認時間：${esc(new Date(hr.at).toLocaleString('zh-TW'))}</div>` :
+      `<div class="noprint"><div style="display:flex;gap:6px;flex-wrap:wrap">${['正式任用', '延長試用', '不予任用'].map(o => `<button class="chip" data-hr="${o}">${o}</button>`).join('')}</div>
+      <div id="hm" class="hidden" style="margin-top:8px"><label class="muted">延長月數 <select id="hmon">${[1, 2, 3].map(n => `<option>${n}</option>`).join('')}</select></label></div>
+      <textarea id="hnote" class="input" rows="2" placeholder="備註（選填）" style="margin-top:8px"></textarea>
+      <button class="btn primary" id="hrok" style="margin-top:8px">確認並結案</button> ${p.status === '進行中' ? '<button class="btn warn" id="cancel" style="margin-top:8px">取消這份考核</button>' : ''}</div>`}
+  </div>`;
+  document.body.appendChild(m);
+  $('#cl', m).onclick = () => m.remove();
+  $('#pr', m).onclick = () => { $('#printArea').innerHTML = `<div class="page">${$('#pbd', m).innerHTML}</div>`; setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
+  m.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => { const [part, email] = b.dataset.rs.split('|'); if (!confirm('退回後主管可以重新填寫這個部分。確定？')) return; const r = await api('resetPbPart', { id, part, email }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); m.remove(); await loadData(); });
+  if ($('#cmsave', m)) $('#cmsave', m).onclick = async () => { const list = [...m.querySelectorAll('[data-cmu]:checked')].map(i => i.value); const r = await api('updatePb', { id, commenters: list }); if (!r.ok) return toast(r.error, 'bad'); toast('已更新'); m.remove(); await loadData(); };
+  let res = '';
+  m.querySelectorAll('[data-hr]').forEach(b => b.onclick = () => { res = b.dataset.hr; m.querySelectorAll('[data-hr]').forEach(x => x.classList.toggle('on', x === b)); $('#hm', m).classList.toggle('hidden', res !== '延長試用'); });
+  if ($('#hrok', m)) $('#hrok', m).onclick = async e => {
+    if (!res) return toast('請選擇結果', 'bad');
+    if (!(rv && eg && lastDrill) && !confirm('還有部分未完成，確定要結案？')) return;
+    setBusy(e.target, true);
+    const r = await api('hrConfirm', { id, payload: await encryptFor(A.data.publicKey, { result: res, months: res === '延長試用' ? Number($('#hmon', m).value) : 0, note: $('#hnote', m).value, at: new Date().toISOString(), allPass }) });
+    setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已結案'); m.remove(); await loadData();
+  };
+  if ($('#cancel', m)) $('#cancel', m).onclick = async () => { if (!confirm('取消這份考核？主管將看不到它。')) return; const r = await api('updatePb', { id, status: '已取消' }); if (!r.ok) return toast(r.error, 'bad'); m.remove(); await loadData(); };
+}
+function pbBankEdit() {
+  const rows = JSON.parse(JSON.stringify(A.data.pbbank));
+  const render = () => {
+    const groups = {}; rows.forEach((r, i) => { const k = r.type + '｜' + r.group; (groups[k] = groups[k] || []).push(i); });
+    const sumOf = k => groups[k].reduce((s, i) => s + (rows[i].active && rows[i].scored ? Number(rows[i].pts) || 0 : 0), 0);
+    $('#pb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">筆試與演練每一組「計分題」的配分合計要是 100。不計分題（如面談參考題）配分填 0、計分選否。期滿考核的等級描述一行一個（A／B／C／D）。<br>改題目不影響已送出的考核。</div>
+      ${Object.keys(groups).sort().map(k => { const [type, group] = k.split('｜'); const s = sumOf(k); return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:16px">${esc(type)}・${esc(group)}</b>
+        ${type !== '期滿' ? `<span class="${Math.abs(s - 100) < .001 ? 'muted' : 'note bad'}" style="margin:0">計分合計 ${s}／100</span>` : ''}</div>
+        ${groups[k].sort((a, b) => rows[a].order - rows[b].order).map((i, n) => { const r = rows[i]; return `<div style="border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:30px 1fr;gap:8px">
+          <b>${n + 1}</b><div><textarea class="input" rows="2" data-f="${i}|q">${esc(r.q)}</textarea>
+          <textarea class="input" rows="${type === '期滿' ? 4 : 2}" data-f="${i}|ans" placeholder="${type === '筆試' ? '參考答案（給評分主管看）' : type === '演練' ? '這題的目的（給 AI 與主管參考）' : 'A …\nB …\nC …\nD …'}" style="margin-top:6px">${esc(r.ans)}</textarea>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">${type !== '期滿' ? `<label class="muted">配分 <input class="input" style="height:34px;width:70px" inputmode="decimal" data-f="${i}|pts" value="${r.pts}"></label>
+            <label class="muted"><input type="checkbox" data-c="${i}|scored" ${r.scored ? 'checked' : ''}> 計分</label>` : ''}<label class="muted"><input type="checkbox" data-c="${i}|active" ${r.active ? 'checked' : ''}> 啟用</label>
+            <button class="btn" style="height:32px" data-mv="${i}|-1">↑</button><button class="btn" style="height:32px" data-mv="${i}|1">↓</button><button class="btn warn" style="height:32px" data-rm="${i}">刪除</button></div></div></div>`; }).join('')}
+        ${type !== '期滿' ? `<button class="btn" style="height:36px;border-style:dashed" data-add="${esc(k)}">＋ 新增題目</button>` : ''}</div>`; }).join('')}
+      <div class="card"><b>新增演練術式</b> <input id="ng" class="input" style="height:40px;width:200px;display:inline-block" placeholder="例：豐唇"> <button class="btn" id="addg" style="height:40px">新增</button></div>
+      <button class="btn primary" id="save">儲存升正題庫</button>`;
+    $('#pb').querySelectorAll('[data-f]').forEach(t => t.oninput = () => { const [i, f] = t.dataset.f.split('|'); rows[i][f] = f === 'pts' ? Number(t.value) || 0 : t.value; if (f === 'pts') { const y = scrollY; render(); scrollTo(0, y); } });
+    $('#pb').querySelectorAll('[data-c]').forEach(t => t.onchange = () => { const [i, f] = t.dataset.c.split('|'); rows[i][f] = t.checked; const y = scrollY; render(); scrollTo(0, y); });
+    $('#pb').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (!confirm('刪除這題？')) return; rows.splice(Number(b.dataset.rm), 1); render(); });
+    $('#pb').querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split('|').map(Number); const r = rows[i]; const sib = rows.filter(x => x.type === r.type && x.group === r.group).sort((a, b) => a.order - b.order); const k = sib.indexOf(r), o = sib[k + d]; if (!o) return; [r.order, o.order] = [o.order, r.order]; if (r.order === o.order) r.order += d; const y = scrollY; render(); scrollTo(0, y); });
+    $('#pb').querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const [type, group] = b.dataset.add.split('｜'); const mx = Math.max(0, ...rows.filter(r => r.type === type && r.group === group).map(r => r.order)); rows.push({ type, group, order: mx + 1, q: '', ans: '', pts: 0, scored: true, active: true }); render(); });
+    $('#addg').onclick = () => { const g = $('#ng').value.trim(); if (!g) return; for (let i = 1; i <= 10; i++) rows.push({ type: '演練', group: g, order: i, q: '', ans: '', pts: 10, scored: true, active: true }); render(); };
+    $('#save').onclick = async e => { setBusy(e.target, true); const r = await api('savePbBank', { rows: rows.filter(x => String(x.q).trim()) }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); A.data.pbbank = r.pbbank; toast('已儲存'); };
+  };
+  render();
+}
+
+/* ===== 年終題庫編輯 ===== */
+function tabBank() {
+  const all = A.data.bankAll, names = Object.keys(all);
+  if (!A.btpl || !all[A.btpl]) A.btpl = names[0];
+  const locked = A.data.locked;
+  const tpl = A.bedit && A.bedit.orig === A.btpl ? A.bedit : (A.bedit = { orig: A.btpl, name: A.btpl, scoring: all[A.btpl]?.scoring || '', items: JSON.parse(JSON.stringify(all[A.btpl]?.items || [])) });
+  const sum = tpl.items.filter(i => i.active !== false).reduce((s, i) => s + (Number(i.w) || 0), 0);
+  $('#body').innerHTML = `${locked ? '<div class="warnbox">正式考核已開放，題庫已鎖定：只能修改評估重點與 A–E 描述。</div>' : ''}
+  <div class="filters"><select id="tp" style="min-width:220px">${names.map(n => `<option ${n === A.btpl ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    ${locked ? '' : '<button class="btn" id="cp" style="height:40px">複製成新模板</button><button class="btn" id="nw" style="height:40px">新增空白模板</button>'}<span style="flex:1"></span>
+    <b class="${Math.abs(sum - 100) < .001 ? '' : 'note bad'}" style="margin:0;align-self:center">配分合計 ${sum}／100</b></div>
+  <div class="card"><div class="kv"><label>模板名稱</label><input id="tn" class="input" style="height:42px" value="${esc(tpl.name)}" ${locked ? 'disabled' : ''}>
+    <label>計分方式說明</label><input id="ts" class="input" style="height:42px" value="${esc(tpl.scoring)}" ${locked ? 'disabled' : ''}></div></div>
+  ${tpl.items.map((it, i) => `<div class="card" style="${it.active === false ? 'opacity:.55' : ''}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <b>${i + 1}</b><select data-f="${i}|type" ${locked ? 'disabled' : ''}>${['行為', '業績', 'KPI'].map(t => `<option ${it.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <input class="input" style="height:40px;flex:1;min-width:180px" data-f="${i}|name" value="${esc(it.name)}" ${locked ? 'disabled' : ''}>
+      <label class="muted">配分 <input class="input" style="height:40px;width:70px" inputmode="decimal" data-f="${i}|w" value="${it.w}" ${locked ? 'disabled' : ''}></label>
+      ${locked ? '' : `<label class="muted"><input type="checkbox" data-c="${i}" ${it.active !== false ? 'checked' : ''}> 啟用</label><button class="btn" style="height:36px" data-mv="${i}|-1">↑</button><button class="btn" style="height:36px" data-mv="${i}|1">↓</button><button class="btn warn" style="height:36px" data-rm="${i}">刪除</button>`}</div>
+    <textarea class="input" rows="2" data-f="${i}|focus" placeholder="評估重點" style="margin-top:8px">${esc(it.focus)}</textarea>
+    ${it.type === '行為' ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;margin-top:6px">${BANDS.map((b, li) => `<label class="muted" style="font-size:12px">${b.tag}（${b.lo}–${b.hi}）<textarea class="input" rows="3" data-lv="${i}|${li}" style="font-size:13px">${esc((it.lv || [])[li] || '')}</textarea></label>`).join('')}</div>` :
+      `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px"><label class="muted">資料來源 <select data-f="${i}|source" ${locked ? 'disabled' : ''}>${Object.entries(SRC).map(([k, v]) => `<option value="${k}" ${it.source === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        ${!it.source ? `<label class="muted">手動輸入方式 <select data-f="${i}|conv" ${locked ? 'disabled' : ''}><option value="分數" ${it.conv !== '達成率' ? 'selected' : ''}>直接輸入得分</option><option value="達成率" ${it.conv === '達成率' ? 'selected' : ''}>輸入達成率 %</option></select></label>` : ''}</div>`}
+  </div>`).join('')}
+  ${locked ? '' : '<button class="btn block" id="add" style="border-style:dashed;margin-bottom:12px">＋ 新增大類</button>'}
+  <button class="btn primary" id="save">儲存「${esc(tpl.name)}」</button>`;
+  $('#tp').onchange = e => { A.btpl = e.target.value; A.bedit = null; tabBank(); };
+  const re = () => { const y = scrollY; tabBank(); scrollTo(0, y); };
+  $('#body').querySelectorAll('[data-f]').forEach(t => t.oninput = t.onchange = () => { const [i, f] = t.dataset.f.split('|'); tpl.items[i][f] = f === 'w' ? Number(t.value) || 0 : t.value; if (['w', 'type', 'source'].includes(f)) re(); });
+  $('#body').querySelectorAll('[data-lv]').forEach(t => t.oninput = () => { const [i, l] = t.dataset.lv.split('|').map(Number); tpl.items[i].lv = tpl.items[i].lv || ['', '', '', '', '']; tpl.items[i].lv[l] = t.value; });
+  $('#body').querySelectorAll('[data-c]').forEach(t => t.onchange = () => { tpl.items[Number(t.dataset.c)].active = t.checked; re(); });
+  $('#body').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (confirm('刪除這個大類？')) { tpl.items.splice(Number(b.dataset.rm), 1); re(); } });
+  $('#body').querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split('|').map(Number); const j = i + d; if (j < 0 || j >= tpl.items.length) return; [tpl.items[i], tpl.items[j]] = [tpl.items[j], tpl.items[i]]; re(); });
+  $('#tn').oninput = e => tpl.name = e.target.value; $('#ts').oninput = e => tpl.scoring = e.target.value;
+  if ($('#add')) $('#add').onclick = () => { tpl.items.push({ type: '行為', name: '', w: 0, focus: '', lv: ['', '', '', '', ''], conv: '', source: '', active: true }); re(); };
+  if ($('#cp')) $('#cp').onclick = () => { const n = prompt('新模板名稱', A.btpl + '（複製）'); if (!n) return; A.bedit = { orig: n, name: n, scoring: tpl.scoring, items: JSON.parse(JSON.stringify(tpl.items)), isNew: true }; A.data.bankAll[n] = { name: n, scoring: tpl.scoring, items: [] }; A.btpl = n; tabBank(); };
+  if ($('#nw')) $('#nw').onclick = () => { const n = prompt('新模板名稱'); if (!n) return; A.bedit = { orig: n, name: n, scoring: '', items: [], isNew: true }; A.data.bankAll[n] = { name: n, scoring: '', items: [] }; A.btpl = n; tabBank(); };
+  $('#save').onclick = async e => {
+    if (tpl.items.some(i => !String(i.name).trim())) return toast('有大類沒有名稱', 'bad');
+    setBusy(e.target, true);
+    const r = await api('saveTemplate', { template: tpl.orig, newName: tpl.name.trim(), scoring: tpl.scoring, items: tpl.items });
+    setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad');
+    A.data.bankAll = r.bankAll; A.data.bank = r.bank; A.btpl = tpl.name.trim(); A.bedit = null; toast('題庫已儲存'); tabBank();
+  };
+}
+
+/* ===== 員工名單／主管名單 ===== */
+function tabEmp() {
+  const q = A.eq || '', showLeft = !!A.eleft;
+  const list = A.data.allEmployees.filter(e => (showLeft || e.status !== '離職') && (!q || (e.name + e.nick + e.template + e.clinic + e.id).includes(q)));
+  $('#body').innerHTML = `<div class="filters"><input id="eq" placeholder="搜尋姓名／綽號／模板" value="${esc(q)}"><label class="muted"><input type="checkbox" id="el" ${showLeft ? 'checked' : ''}> 顯示離職</label><span style="flex:1"></span>
+    <button class="btn primary" id="addE" style="height:40px">＋ 新增員工</button></div>
+  <div class="tbl"><table class="t"><tr><th>工號</th><th>姓名／綽號</th><th>部門・院區</th><th>模板</th><th>評核人</th><th>本次</th><th></th></tr>
+  ${list.map(e => `<tr style="${e.status === '離職' ? 'opacity:.5' : ''}"><td class="muted">${esc(e.id)}</td><td><b>${esc(e.name)}</b> ${esc(e.nick) || '<span class="pill back">缺綽號</span>'}</td><td>${esc(e.dept)}<br><span class="muted">${esc(e.clinic)}</span></td><td>${esc(e.template)}</td>
+    <td>${esc(e.r1Name || mgrName(e.r1))} ${e.r2 ? e.p1 + '%' : '100%'}${e.r2 ? `<br>${esc(e.r2Name || mgrName(e.r2))} ${e.p2}%` : ''}</td><td>${e.join ? '是' : '<span class="muted">否</span>'}</td>
+    <td><button class="btn" style="height:34px" data-ed="${esc(e.id)}">編輯</button></td></tr>`).join('')}</table></div>
+  <div class="section-title"><b>主管名單</b><button class="btn" id="addM" style="height:36px">＋ 新增主管</button></div>
+  <div class="tbl"><table class="t"><tr><th>姓名</th><th>Email</th><th>職稱</th><th>啟用</th><th></th></tr>
+  ${A.data.managers.map(m => `<tr><td><b>${esc(m.name)}</b></td><td>${esc(m.email)}</td><td>${esc(m.title)}</td><td>${m.active ? '是' : '否'}</td><td><button class="btn" style="height:34px" data-em="${esc(m.email)}">編輯</button></td></tr>`).join('')}</table></div>`;
+  $('#eq').oninput = e => { A.eq = e.target.value; const p = e.target.selectionStart; tabEmp(); $('#eq').focus(); $('#eq').setSelectionRange(p, p); };
+  $('#el').onchange = e => { A.eleft = e.target.checked; tabEmp(); };
+  $('#addE').onclick = () => empModal(null);
+  $('#body').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => empModal(A.data.allEmployees.find(e => e.id === b.dataset.ed)));
+  $('#addM').onclick = () => mgrModal(null);
+  $('#body').querySelectorAll('[data-em]').forEach(b => b.onclick = () => mgrModal(A.data.managers.find(m => m.email === b.dataset.em)));
+}
+function empModal(e) {
+  const x = e ? { ...e, r1Name: e.r1Name || mgrName(e.r1), r2Name: e.r2 ? (e.r2Name || mgrName(e.r2)) : '' } : { id: '', name: '', nick: '', dept: '', clinic: '', template: '', status: '在職', joined: '', r1Name: '', p1: 100, r2Name: '', p2: '', join: true };
+  const mg = A.data.managers.map(m => m.name), tps = Object.keys(A.data.bankAll);
+  const opt = (arr, v, empty) => (empty ? '<option value="">（無）</option>' : '') + arr.map(a => `<option ${a === v ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box" style="max-width:560px"><b style="font-size:18px">${e ? '編輯員工' : '新增員工'}</b>
+    <div class="kv" style="margin-top:12px;grid-template-columns:110px 1fr">
+      <label>工號</label><input class="input" style="height:40px" id="f_id" value="${esc(x.id)}">
+      <label>姓名</label><input class="input" style="height:40px" id="f_name" value="${esc(x.name)}">
+      <label>綽號</label><input class="input" style="height:40px" id="f_nick" value="${esc(x.nick)}" placeholder="業績報表上的名字，例：Peggy">
+      <label>部門</label><select class="input" style="height:40px" id="f_dept">${opt(['現場營業部', '護理部', '櫃台', '行政財務', '行銷部'], x.dept, true)}</select>
+      <label>院區</label><select class="input" style="height:40px" id="f_clinic">${opt(['長安', '板橋', '新竹'], x.clinic, true)}</select>
+      <label>職務模板</label><select class="input" style="height:40px" id="f_tpl">${opt(tps, x.template, true)}</select>
+      <label>在職狀態</label><select class="input" style="height:40px" id="f_status">${opt(['在職', '離職'], x.status)}</select>
+      <label>到職日</label><input class="input" style="height:40px" id="f_joined" type="date" value="${esc((x.joined || '').replace(/\//g, '-'))}">
+      <label>第一評核人</label><select class="input" style="height:40px" id="f_r1">${opt(mg, x.r1Name, true)}</select>
+      <label>第二評核人</label><select class="input" style="height:40px" id="f_r2">${opt(mg, x.r2Name, true)}</select>
+      <label>比例（第一）</label><input class="input" style="height:40px" id="f_p1" inputmode="numeric" value="${esc(x.r2Name ? x.p1 : 100)}" placeholder="有第二評核人時填 70">
+      <label>本次年終參加</label><select class="input" style="height:40px" id="f_join"><option value="1" ${x.join ? 'selected' : ''}>是</option><option value="0" ${!x.join ? 'selected' : ''}>否</option></select></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="c">取消</button><button class="btn primary" id="s">儲存</button></div></div>`;
+  document.body.appendChild(m);
+  $('#c', m).onclick = () => m.remove();
+  $('#s', m).onclick = async ev => {
+    const g = id => $('#' + id, m).value.trim(), r2 = g('f_r2'), p1 = Number(g('f_p1')) || (r2 ? 70 : 100);
+    const emp = { origId: e ? e.id : '', id: g('f_id'), name: g('f_name'), nick: g('f_nick'), dept: g('f_dept'), clinic: g('f_clinic'), template: g('f_tpl'), status: g('f_status'),
+      joined: g('f_joined').replace(/-/g, '/'), r1Name: g('f_r1'), r2Name: r2, p1, p2: r2 ? 100 - p1 : '', join: g('f_join') === '1' };
+    if (!emp.r1Name) return toast('請選第一評核人', 'bad');
+    setBusy(ev.target, true); const r = await api('saveEmployee', { emp }); setBusy(ev.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); m.remove(); await loadData();
+  };
+}
+function mgrModal(x) {
+  const v = x || { name: '', email: '', title: '', active: true, practice: true };
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box"><b style="font-size:18px">${x ? '編輯主管' : '新增主管'}</b>
+    <div class="kv" style="margin-top:12px;grid-template-columns:90px 1fr"><label>姓名</label><input class="input" style="height:40px" id="n" value="${esc(v.name)}">
+    <label>Email</label><input class="input" style="height:40px" id="e" value="${esc(v.email)}"><label>職稱</label><input class="input" style="height:40px" id="t" value="${esc(v.title)}">
+    <label>啟用</label><select class="input" style="height:40px" id="a"><option value="1" ${v.active ? 'selected' : ''}>是</option><option value="0" ${!v.active ? 'selected' : ''}>否</option></select></div>
+    <p class="muted">改姓名或 Email 時，員工名單裡的評核人會一起更新。</p>
+    <div class="actions"><button class="btn" id="c">取消</button><button class="btn primary" id="s">儲存</button></div></div>`;
+  document.body.appendChild(m);
+  $('#c', m).onclick = () => m.remove();
+  $('#s', m).onclick = async ev => { setBusy(ev.target, true);
+    const r = await api('saveManager', { mgr: { origEmail: x ? x.email : '', name: $('#n', m).value, email: $('#e', m).value, title: $('#t', m).value, active: $('#a', m).value === '1', practice: v.practice } });
+    setBusy(ev.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); m.remove(); await loadData(); };
 }
 
 /* ===== 練習 ===== */
@@ -377,12 +742,21 @@ function tabSet() {
     <label>主管送出前可列印</label><span><button class="chip ${pr ? 'on' : ''}" data-pp="是">可以</button> <button class="chip ${!pr ? 'on' : ''}" data-pp="否">不行</button></span></div>
     <p class="muted" style="line-height:1.7">主管送出後就看不到內容（只有你能解密），所以要給主管的 PDF 請在「考核總表」點員工→列印／PDF。</p>
     <button class="btn primary" id="ssave">儲存</button></div>
+  <div class="card"><b style="font-size:16px">新人升正考核</b>
+    <div class="kv" style="margin-top:12px"><label for="u1">試用期滿合格分</label><input id="u1" class="input" style="height:42px" value="${esc(s['升正期滿合格'] ?? 90)}">
+    <label for="u2">筆試合格分</label><input id="u2" class="input" style="height:42px" value="${esc(s['升正筆試合格'] ?? 80)}">
+    <label for="u3">演練合格分</label><input id="u3" class="input" style="height:42px" value="${esc(s['升正演練合格'] ?? 80)}">
+    <label for="u4">筆試分鐘</label><input id="u4" class="input" style="height:42px" value="${esc(s['升正筆試分鐘'] ?? 60)}">
+    <label for="u5">AI 模型</label><input id="u5" class="input" style="height:42px" value="${esc(s['AI模型'] ?? 'gemini-flash-latest')}"></div>
+    <button class="btn primary" id="usave" style="margin-top:10px">儲存升正設定</button></div>
   <div class="card"><b style="font-size:16px">名單與題庫</b><p class="muted" style="line-height:1.7">員工名單、評核人、比例、主管名單、題庫都直接在試算表裡改，改完回這裡按「重新整理」即可。<br>
-    目前：員工 ${A.data.employees.length} 位・主管 ${A.data.managers.length} 位・模板 ${Object.keys(A.data.bank).length} 種</p></div>
+    （現在也可以在後台的「題庫」「員工名單」分頁直接改。）目前：員工 ${A.data.employees.length} 位・主管 ${A.data.managers.length} 位・模板 ${Object.keys(A.data.bank).length} 種</p></div>
   <div class="card"><b style="font-size:16px">安全提醒</b><ul class="muted" style="line-height:1.9;padding-left:20px;margin:6px 0">
     <li>解密密碼只有你知道，系統沒有存，忘記就無法救回</li><li>公司帳號請改密碼、開兩步驟驗證、登出其他裝置</li>
     <li>匯出的 CSV、PDF 是未加密檔案，請存在只有你能開的地方</li><li>「存取紀錄」分頁記錄每次登入、解鎖、退回</li></ul></div>`;
   let pp = pr ? '是' : '否';
+  $('#usave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '升正期滿合格': $('#u1').value.trim(), '升正筆試合格': $('#u2').value.trim(), '升正演練合格': $('#u3').value.trim(), '升正筆試分鐘': $('#u4').value.trim(), 'AI模型': $('#u5').value.trim() } }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); A.data.settings = r.settings; toast('已儲存'); };
   $('#body').querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { pp = b.dataset.pp; $('#body').querySelectorAll('[data-pp]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#ssave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '考核名稱': $('#sn').value.trim(), '開放開始': $('#ss').value.trim(), '截止': $('#se').value.trim(), '主管送出前可列印': pp } }); setBusy(e.target, false);
     if (!r.ok) return toast(r.error, 'bad'); A.data.settings = r.settings; A.data.cycle = r.cycle; toast('已儲存'); render(); };
