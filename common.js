@@ -4,7 +4,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
 
 /* ---------------- API ---------------- */
-async function api(action, data = {}, { retries = 2, timeout = 30000 } = {}) {
+async function api(action, data = {}, { retries = 2, timeout = 30000, noReload = false } = {}) {
   const body = JSON.stringify({ action, token: sessionStorage.getItem('xs_token') || '', ...data });
   let lastErr;
   for (let i = 0; i <= retries; i++) {
@@ -14,7 +14,7 @@ async function api(action, data = {}, { retries = 2, timeout = 30000 } = {}) {
       const res = await fetch(API_URL, { method: 'POST', body, signal: ctrl.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' } });
       clearTimeout(t);
       const j = await res.json();
-      if (j.relogin) { sessionStorage.removeItem('xs_token'); location.reload(); }
+      if (j.relogin && !noReload) { sessionStorage.removeItem('xs_token'); location.reload(); }
       return j;
     } catch (e) {
       clearTimeout(t);
