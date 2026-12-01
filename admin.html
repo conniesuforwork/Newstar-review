@@ -684,8 +684,9 @@ function pbDetail(id) {
     <h3>② 筆試 ${ea ? reset('examAns', '筆試（含作答）') : ''} ${eg ? reset('examGrade', '筆試評分') : ''}</h3>${eg ? `<table class="t">${eg.items.map((x, i) => `<tr><td style="max-width:480px"><b>${i + 1}. ${esc(x.q)}</b><div class="cmt">${esc(x.a) || '（未作答）'}</div></td><td>${esc(x.mode)}</td><td class="num g">${x.pts}/${x.max}</td></tr>`).join('')}</table>
       ${(eg.free || []).map(x => `<div class="cmt"><b>${esc(x.q)}</b>（不計分）\n${esc(x.a)}</div>`).join('')}` : ea ? `<p class="muted">已交卷（用時 ${ea.usedMin} 分鐘${ea.auto ? '，時間到自動交卷' : ''}），等待評分</p>${ea.qs.map(x => `<div class="cmt"><b>${esc(x.q)}</b>\n${esc(x.a) || '（未作答）'}</div>`).join('')}` : '<p class="muted">尚未作答</p>'}
     <h3>③ 銷售演練 ${drills.length ? reset('drill', '最後一次演練') : ''} <button class="btn noprint" style="height:32px;font-size:12px" id="hrAudio">補錄音並 AI 分析</button></h3>
-    ${recs.filter(r => r.part === 'drillAi' && r.p && !drills.some(dd => dd.p && dd.p.attempt === r.n)).map(r => `<div class="card" style="border:1px solid var(--line)"><b>人資補錄（第 ${r.n} 次演練，經理尚未送出）</b> <span class="muted">${esc(r.at)}</span>${hrAiTable(r.p)}
-      <table class="t">${(r.p.items || []).map((x, i) => `<tr><td>${i + 1}. ${esc(x.q)}<div class="muted" style="font-size:12px">${esc(x.reason || '')}${x.suggestion ? '・加強：' + esc(x.suggestion) : ''}</div></td><td>${esc(x.status || '')}</td><td class="num g">${x.aiPts}/${x.max}</td></tr>`).join('')}</table></div>`).join('')}${drills.map(r => { const d = r.p; return d ? `<div class="card" style="border:1px solid var(--line)"><b>第 ${d.attempt} 次・${esc(d.surgery)}・${d.total} 分${d.bonus ? '＋' + d.bonus : ''}・${esc(d.decision)}</b> <span class="muted">${esc(r.at)}</span>
+    ${recs.filter(r => r.part === 'drillAi' && r.p && !drills.some(dd => dd.p && dd.p.attempt === r.n)).map(r => `<div class="card" style="border:1px solid var(--line)"><b>人資補錄（第 ${r.n} 次演練，經理尚未送出）</b> <span class="muted">${esc(r.at)}</span>
+      ${p.status === '進行中' && r.n === (g.drill || 0) + 1 ? `<button class="btn primary noprint" style="height:34px;margin-left:8px" data-hrd="${recs.indexOf(r)}">代主管評分</button>` : ''}${hrAiTable(r.p)}
+      <table class="t">${(r.p.items || []).map((x, i) => `<tr><td>${i + 1}. ${esc(x.q)}<div class="muted" style="font-size:12px">${esc(x.reason || '')}${x.suggestion ? '・加強：' + esc(x.suggestion) : ''}</div></td><td>${esc(x.status || '')}</td><td class="num g">${x.aiPts}/${x.max}</td></tr>`).join('')}</table></div>`).join('')}${drills.map(r => { const d = r.p; return d ? `<div class="card" style="border:1px solid var(--line)"><b>第 ${d.attempt} 次・${esc(d.surgery)}・${d.total} 分${d.bonus ? '＋' + d.bonus : ''}・${esc(d.decision)}</b> <span class="muted">${esc(r.at)}${d.byHr ? `・<b style="color:var(--warn)">${esc(r.name)}</b>` : ''}</span>
       ${d.ai ? `<div class="cmt">AI 優點：${esc(d.ai.strengths || '')}\nAI 建議：${esc(d.ai.improve || '')}</div>` : '<p class="muted">（手動評分）</p>'}
       ${d.aiTotal != null ? `<div class="cmt">AI 建議總分 <b>${d.aiTotal}</b>　經理評分 <b>${d.total}</b>　差距 <b style="color:${Math.abs(d.total - d.aiTotal) >= 10 ? 'var(--bad)' : 'inherit'}">${d.total - d.aiTotal > 0 ? '+' : ''}${round05(d.total - d.aiTotal)}</b>（以經理分數為準）</div>` : ''}
       ${hrAi(d.attempt) ? hrAiTable(hrAi(d.attempt)) : ''}
@@ -704,6 +705,7 @@ function pbDetail(id) {
   document.body.appendChild(m);
   $('#cl', m).onclick = () => m.remove();
   $('#hrAudio', m).onclick = () => pbHrAudio(p, drills);
+  m.querySelectorAll('[data-hrd]').forEach(b => b.onclick = () => pbHrDrill(p, recs[Number(b.dataset.hrd)]));
   $('#pr', m).onclick = () => { $('#printArea').innerHTML = `<div class="page">${$('#pbd', m).innerHTML}</div>`; setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
   m.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => { const [part, email] = b.dataset.rs.split('|'); if (!confirm('退回後主管可以重新填寫這個部分。確定？')) return; const r = await api('resetPbPart', { id, part, email }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); m.remove(); await loadData(); });
   if ($('#cmsave', m)) $('#cmsave', m).onclick = async () => { const list = [...m.querySelectorAll('[data-cmu]:checked')].map(i => i.value); const r = await api('updatePb', { id, commenters: list }); if (!r.ok) return toast(r.error, 'bad'); toast('已更新'); m.remove(); await loadData(); };
@@ -717,6 +719,58 @@ function pbDetail(id) {
     setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已結案'); m.remove(); await loadData();
   };
   if ($('#cancel', m)) $('#cancel', m).onclick = async () => { if (!confirm('取消這份考核？主管將看不到它。')) return; const r = await api('updatePb', { id, status: '已取消' }); if (!r.ok) return toast(r.error, 'bad'); m.remove(); await loadData(); };
+}
+function pbHrDrill(p, rec) {
+  const ai = rec.p, n = rec.n, pass = Number(A.data.settings['升正演練合格']) || 80;
+  const st = { items: ai.items.map(x => ({ q: x.q, max: x.max, aiPts: x.aiPts, pts: x.aiPts, status: x.status, reason: x.pts === x.max ? '' : x.reason, suggestion: x.suggestion, evidence: x.evidence })), decision: '', bonus: 0, note: '' };
+  st.items.forEach(x => { if (x.pts < x.max && !x.reason) x.reason = ai.items.find(y => y.q === x.q)?.reason || ''; });
+  const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+  document.body.appendChild(m);
+  const render = () => {
+    const total = round05(st.items.reduce((s, x) => s + x.pts, 0)), ok = total >= pass;
+    const dec = ok ? (st.decision || '通過') : st.decision;
+    const needNote = st.items.some(x => x.pts < x.max && !String(x.reason || '').trim());
+    const decErr = !ok && !dec ? '未達合格，請選擇處理方式' : dec === '加分通過' && (total + Number(st.bonus) < pass || !st.note.trim()) ? '加分後需達合格分，並填寫理由' : dec === '直接通過' && !st.note.trim() ? '直接通過需填寫理由' : '';
+    const y = m.scrollTop;
+    m.innerHTML = `<div class="box" style="max-width:860px;margin:20px 0"><div style="display:flex;justify-content:space-between;gap:8px"><div><b style="font-size:18px">代主管評分・${esc(p.name)}・第 ${n} 次演練（${esc(ai.surgery)}）</b>
+      <div class="muted">評分主管：${esc(mgrName(p.scorer))}。分數先帶入 AI 建議，請依主管意見調整。送出後算作主管完成這次演練，紀錄會標示 HR 代填。</div></div><button class="btn" id="x" style="height:36px">關閉</button></div>
+      ${st.items.map((x, i) => `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>${i + 1}. ${esc(x.q)}</b><span class="g">${x.pts} / ${x.max}</span></div>
+        <div style="font-size:12px;margin-top:4px"><span class="pill ${x.status === '已問' ? 'done' : x.status === '不完整' ? 'draft' : 'back'}">AI 建議：${x.aiPts} 分（${esc(x.status)}）</span>${x.pts !== x.aiPts ? ' <span class="pill ratio">已調整</span>' : ''}</div>
+        <div class="stepper"><button data-f="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === x.max ? 'background:var(--navy);color:#fff' : ''}">全拿</button><button data-z="${i}" style="width:auto;padding:0 14px;font-size:14px;${x.pts === 0 ? 'background:var(--bad);color:#fff' : ''}">未問到</button><span style="flex:1"></span>
+          <button data-d="${i}:-0.5">−</button><span class="v">${x.pts}</span><button data-d="${i}:0.5">+</button></div>
+        ${x.pts < x.max ? `<input class="input" style="height:40px;margin-top:6px" data-r="${i}" value="${esc(x.reason)}" placeholder="未滿分原因（必填）">` : ''}</div>`).join('')}
+      <div class="summary"><div class="row"><span>演練總分（以代填分數為準）</span><b class="big">${total}</b></div><div class="row"><span>AI 建議總分</span><b>${ai.aiTotal}</b></div><div class="row"><span>判定</span><b style="color:${ok ? '#9FE3B8' : '#FFB4B4'}">${ok ? '合格' : `未達 ${pass} 分`}</b></div></div>
+      <b>處理方式</b><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${(ok ? ['通過'] : ['加分通過', ...(n === 1 ? ['補考'] : []), '延長考核', '直接通過']).map(o => `<button class="chip ${dec === o ? 'on' : ''}" data-dec="${o}">${o}</button>`).join('')}</div>
+      ${dec === '加分通過' ? `<div class="stepper"><span class="muted" style="flex:1">加分</span><button data-b="-0.5">−</button><span class="v">${st.bonus}</span><button data-b="0.5">+</button></div>` : ''}
+      ${['加分通過', '直接通過', '延長考核', '補考'].includes(dec) ? `<textarea id="note" class="input" rows="2" placeholder="說明${['加分通過', '直接通過'].includes(dec) ? '（必填）' : ''}" style="margin-top:8px">${esc(st.note)}</textarea>` : ''}
+      <button class="btn primary block" id="go" style="margin-top:12px" ${needNote || decErr ? 'disabled' : ''}>確認送出（代 ${esc(mgrName(p.scorer))}）</button>
+      <p class="note ${needNote || decErr ? 'bad' : ''}">${needNote ? '未滿分的題目請填原因' : decErr || '送出後鎖定，要修改請按「退回最後一次演練」'}</p></div>`;
+    m.scrollTop = y;
+    $('#x', m).onclick = () => m.remove();
+    const setP = (i, v) => { const x = st.items[i]; x.pts = Math.max(0, Math.min(x.max, round05(v))); render(); };
+    m.querySelectorAll('[data-f]').forEach(b => b.onclick = () => setP(+b.dataset.f, st.items[+b.dataset.f].max));
+    m.querySelectorAll('[data-z]').forEach(b => b.onclick = () => setP(+b.dataset.z, 0));
+    m.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.d.split(':').map(Number); setP(i, st.items[i].pts + d); });
+    const upd = () => { const total = round05(st.items.reduce((s, x) => s + x.pts, 0)), ok = total >= pass, dec = ok ? (st.decision || '通過') : st.decision;
+      const needNote = st.items.some(x => x.pts < x.max && !String(x.reason || '').trim());
+      const decErr = !ok && !dec ? '未達合格，請選擇處理方式' : dec === '加分通過' && (total + Number(st.bonus) < pass || !st.note.trim()) ? '加分後需達合格分，並填寫理由' : dec === '直接通過' && !st.note.trim() ? '直接通過需填寫理由' : '';
+      $('#go', m).disabled = !!(needNote || decErr); const nt = m.querySelector('.note'); nt.className = 'note' + (needNote || decErr ? ' bad' : ''); nt.textContent = needNote ? '未滿分的題目請填原因' : decErr || '送出後鎖定，要修改請按「退回最後一次演練」'; };
+    m.querySelectorAll('[data-r]').forEach(t => t.oninput = () => { st.items[+t.dataset.r].reason = t.value; upd(); });
+    m.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => { st.decision = b.dataset.dec; render(); });
+    m.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { st.bonus = Math.max(0, round05(Number(st.bonus) + Number(b.dataset.b))); render(); });
+    if ($('#note', m)) $('#note', m).oninput = e => { st.note = e.target.value; upd(); };
+    $('#go', m).onclick = async e => {
+      const final = dec === '加分通過' ? total + Number(st.bonus) : total;
+      if (!confirm(`代 ${mgrName(p.scorer)} 送出：${total} 分${dec === '加分通過' ? '＋' + st.bonus : ''}，處理方式「${dec}」？`)) return;
+      setBusy(e.target, true, '加密並送出中…');
+      const payload = { v: 1, part: 'drill', pbId: p.id, name: p.name, at: new Date().toISOString(), attempt: n, surgery: ai.surgery, items: st.items, total, aiTotal: ai.aiTotal, final, passLine: pass,
+        decision: dec, bonus: dec === '加分通過' ? Number(st.bonus) : 0, note: st.note, ai: { strengths: ai.strengths, improve: ai.improve, seconds: ai.seconds }, byHr: true };
+      const r = await api('hrDrill', { id: p.id, n, payload: await encryptFor(A.data.publicKey, payload) });
+      setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad');
+      toast('已代主管送出'); document.querySelectorAll('.modal').forEach(x => x.remove()); await loadData();
+    };
+  };
+  render();
 }
 function pbHrAudio(p, drills) {
   const groups = [...new Set(A.data.pbbank.filter(b => b.type === '演練' && b.active).map(b => b.group))];
