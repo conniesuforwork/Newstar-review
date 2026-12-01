@@ -68,6 +68,7 @@ async function loadData() {
   const r = await api('adminData');
   if (!r.ok) { toast(r.error, 'bad'); if (/權限|登入/.test(r.error)) return viewLogin(); return app.innerHTML = `<div class="wrap"><div class="card">${esc(r.error)}</div><button class="btn" onclick="loadData()">重試</button></div>`; }
   A.data = r;
+  { const base = location.href.replace(/[?#].*$/, '').replace(/admin\.html$/, ''); if (r.settings && String(r.settings['系統網址'] || '') !== base) api('saveSettings', { values: { '系統網址': base } }); }
   if (!r.publicKey) return viewSetupKey();
   if (!A.key) return viewUnlock();
   await decryptAll(); render();
@@ -155,12 +156,12 @@ function render() {
     <button id="rf" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">重新整理</button></span></div>
     <div class="sub">填寫期間 ${esc(c.start)} – ${esc(c.end)}・${c.isOpen ? '開放中' : c.beforeStart ? '尚未開放' : '已截止'}</div></div>
   <div class="lockbar"><span>已解鎖：資料只解密在這個分頁，關閉或閒置 10 分鐘就會上鎖。試算表裡仍是加密亂碼。</span></div>
-  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['pb', '新人升正' + (pbTodo ? `（${pbTodo}）` : '')], ['bank', '題庫'], ['emp', '員工名單'], ['self', '人員自評'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="tabs">${[['sum', '考核總表'], ['kpi', '業績／KPI'], ['pb', '新人升正' + (pbTodo ? `（${pbTodo}）` : '')], ['bank', '題庫'], ['emp', '員工名單'], ['self', '人員自評'], ['auto', '自動寄信'], ['prac', '練習模式'], ['fb', '題目建議' + (fbNew ? `（${fbNew}）` : '')], ['set', '設定']].map(([k, t]) => `<button data-tab="${k}" class="${A.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   <div class="wrap wide" id="body"></div>`;
   $('#lk').onclick = () => lockNow('已上鎖');
   $('#rf').onclick = loadData;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; render(); });
-  ({ sum: tabSum, kpi: tabKpi, pb: tabPb, bank: tabBank, emp: tabEmp, self: tabSelf, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
+  ({ sum: tabSum, kpi: tabKpi, pb: tabPb, bank: tabBank, emp: tabEmp, self: tabSelf, auto: tabAuto, prac: tabPrac, fb: tabFb, set: tabSet })[A.tab]();
 }
 
 function tabSum() {
@@ -575,7 +576,8 @@ function tabSelf() {
     <div class="stat"><span>缺 Email</span><b style="color:${noMail.length ? 'var(--bad)' : 'inherit'}">${noMail.length}</b></div><div class="stat"><span>狀態</span><b style="font-size:16px">${w.open ? '開放中' : w.before ? '尚未開放' : '已截止'}</b></div></div>
   <div class="card"><div class="kv"><label>自評網址</label><span><a href="${esc(selfUrl())}" target="_blank">${esc(selfUrl())}</a></span>
     <label for="ss1">開放時間</label><input id="ss1" class="input" style="height:42px" value="${esc(fmtSet(s['自評開始']))}">
-    <label for="ss2">截止時間</label><input id="ss2" class="input" style="height:42px" value="${esc(fmtSet(s['自評結束']))}"></div>
+    <label for="ss2">截止時間</label><input id="ss2" class="input" style="height:42px" value="${esc(fmtSet(s['自評結束']))}">
+    <label for="ss3">主管可查看時間</label><input id="ss3" class="input" style="height:42px" value="${esc(fmtSet(s['主管看自評時間']))}"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn primary" id="swin" style="height:42px">儲存時間</button>
       <button class="btn" id="stest" style="height:42px">開啟測試自評</button>${tests.length ? `<button class="btn warn" id="sdel" style="height:42px">刪除測試資料（${tests.length}）</button>` : ''}
       <button class="btn" id="srem" style="height:42px">寄提醒給未送出的人</button><button class="btn" id="semail" style="height:42px">匯入員工 Email</button><input type="file" id="ef" accept=".xlsx,.xls" hidden>
@@ -594,7 +596,7 @@ function tabSelf() {
   $('#sq').querySelectorAll('[data-qd]').forEach(b => b.onclick = () => { q.splice(Number(b.dataset.qd), 1); A.data.selfQ = q; tabSelf(); });
   $('#qadd').onclick = () => { q.push({ t: '', hint: '' }); A.data.selfQ = q; tabSelf(); };
   $('#qsave').onclick = async e => { setBusy(e.target, true); const r = await api('saveSelfQ', { rows: q }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); A.data.selfQ = r.selfQ; toast('題目已儲存'); };
-  $('#swin').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '自評開始': $('#ss1').value.trim(), '自評結束': $('#ss2').value.trim() } }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); await loadData(); };
+  $('#swin').onclick = async e => { setBusy(e.target, true); const r = await api('saveSettings', { values: { '自評開始': $('#ss1').value.trim(), '自評結束': $('#ss2').value.trim(), '主管看自評時間': $('#ss3').value.trim() } }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已儲存'); await loadData(); };
   $('#stest').onclick = async () => { const w2 = window.open('about:blank', '_blank'); const r = await api('selfTestToken'); if (!r.ok) { w2 && w2.close(); return toast(r.error, 'bad'); } const u = selfUrl() + '#t=' + r.token; if (w2) w2.location = u; else location.href = u; };
   if ($('#sdel')) $('#sdel').onclick = async () => { if (!confirm('刪除所有測試自評？')) return; await api('deleteSelfTest'); await loadData(); };
   $('#srem').onclick = async e => { if (!confirm('寄提醒信給所有還沒送出的人？')) return; setBusy(e.target, true); const r = await api('remindSelf', { url: selfUrl() }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast(`已寄 ${r.sent} 封${r.noMail.length ? `，${r.noMail.length} 位缺 Email` : ''}`); };
@@ -618,6 +620,42 @@ function tabSelf() {
   $('#sprint').onclick = () => { const list = recs.filter(r => r.status === '已送出'); if (!list.length) return toast('還沒有人送出'); $('#printArea').innerHTML = view(list); setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
 }
 
+/* ===== 自動寄信 ===== */
+const AUTO_TYPES = { '自評開放通知': '全員：自評開放通知', '自評未送出提醒': '自評還沒送出的人', '主管自評查看通知': '主管：可查看部屬自評', '年終開放通知': '主管：年終考核開放',
+  '年終未完成提醒': '還沒評完的主管', '升正未完成提醒': '升正考核還沒完成的主管', '練習開放通知': '主管：練習模式開放' };
+function tabAuto() {
+  const rows = A.data.auto.map(r => ({ ...r }));
+  const render = () => {
+    $('#body').innerHTML = `${A.data.autoTrigger ? '' : '<div class="warnbox">自動排程還沒啟動：請到 Apps Script 執行一次 setupSheets（會要求授權），之後系統每小時會自動檢查並寄信。</div>'}
+    <div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">系統每小時檢查一次，到了預定時間就自動寄出（最多晚 1 小時內）。提醒類只寄給當下還沒完成的人。寄給主管的信，會另外寄一封「副本」給你，列出寄給誰和信件內容。信件都不含分數或評語。<br>自評網址與主管網址由系統自動帶入：<b>${esc(A.data.settings['系統網址'] || '（登入後台後自動填入）')}</b></div>
+    <div class="tbl"><table class="t"><tr><th>預定時間</th><th>寄給誰</th><th>狀態</th><th>結果</th><th></th></tr>
+    ${rows.map((r, i) => `<tr><td><input class="input" style="height:38px;width:170px" data-at="${i}" value="${esc(r.at)}" ${r.status === '已寄出' ? 'disabled' : ''}></td>
+      <td><select data-ty="${i}" style="height:38px;border-radius:8px;border:1px solid #D4D2CC" ${r.status === '已寄出' ? 'disabled' : ''}>${Object.entries(AUTO_TYPES).map(([k, v]) => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+      <td><span class="pill ${r.status === '已寄出' ? 'done' : r.status === '暫停' ? 'todo' : r.status === '失敗' ? 'back' : 'draft'}">${esc(r.status)}</span>${r.sentAt ? `<br><span class="muted">${esc(r.sentAt)}</span>` : ''}</td>
+      <td style="max-width:320px;font-size:12px">${esc(r.result)}</td>
+      <td style="white-space:nowrap">${r.status === '已寄出' ? `<button class="btn" style="height:32px" data-re="${i}">再寄一次</button>` : `<button class="btn" style="height:32px" data-ps="${i}">${r.status === '暫停' ? '恢復' : '暫停'}</button> <button class="btn" style="height:32px" data-now="${i}">立即寄出</button>`}
+        <button class="btn warn" style="height:32px" data-rm="${i}">刪除</button></td></tr>`).join('')}</table></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" id="add">＋ 新增排程</button><button class="btn primary" id="save">儲存排程</button></div>
+    <p class="muted">時間格式：2026/12/03 12:00。改完記得按「儲存排程」。「立即寄出」會先儲存再寄。</p>`;
+    $('#body').querySelectorAll('[data-at]').forEach(i => i.oninput = () => rows[i.dataset.at].at = i.value);
+    $('#body').querySelectorAll('[data-ty]').forEach(i => i.onchange = () => rows[i.dataset.ty].type = i.value);
+    $('#body').querySelectorAll('[data-ps]').forEach(b => b.onclick = () => { const r = rows[b.dataset.ps]; r.status = r.status === '暫停' ? '等待中' : '暫停'; render(); });
+    $('#body').querySelectorAll('[data-re]').forEach(b => b.onclick = () => { const r = rows[b.dataset.re]; rows.push({ at: r.at, type: r.type, status: '等待中' }); render(); toast('已新增一筆，請改時間後儲存'); });
+    $('#body').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (confirm('刪除這筆排程？')) { rows.splice(Number(b.dataset.rm), 1); render(); } });
+    $('#add').onclick = () => { rows.push({ at: '', type: '自評未送出提醒', status: '等待中' }); render(); };
+    const save = async () => { const r = await api('saveAuto', { rows }); if (!r.ok) { toast(r.error, 'bad'); return null; } A.data.auto = r.auto; A.data.autoTrigger = r.autoTrigger; return r; };
+    $('#save').onclick = async e => { if (rows.some(r => !/^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}$/.test(String(r.at).trim()))) return toast('有時間格式不正確', 'bad'); setBusy(e.target, true); const r = await save(); setBusy(e.target, false); if (r) { toast('排程已儲存'); tabAuto(); } };
+    $('#body').querySelectorAll('[data-now]').forEach(b => b.onclick = async () => {
+      const r0 = rows[b.dataset.now]; if (!confirm(`現在就寄出「${AUTO_TYPES[r0.type]}」？`)) return;
+      setBusy(b, true, '寄送中…'); const sv = await save(); if (!sv) return setBusy(b, false);
+      const target = sv.auto.find(x => x.at === r0.at && x.type === r0.type && x.status !== '已寄出') || sv.auto[Number(b.dataset.now)];
+      const r = await api('runAuto', { row: target.row }); setBusy(b, false); if (!r.ok) return toast(r.error, 'bad');
+      A.data.auto = r.auto; toast(r.result); tabAuto();
+    });
+  };
+  render();
+}
+
 /* ===== 新人升正 ===== */
 function pbRecsOf(id) { return A.data.pbrec.map((r, i) => ({ ...r, p: A.pbd[i] })).filter(r => r.id === id); }
 function tabPb() {
@@ -636,7 +674,7 @@ function pbList() {
       <label>新人</label><span id="who"><select id="emp" class="input" style="height:42px">${emps.filter(e => e.template === '諮詢師').concat(emps.filter(e => e.template !== '諮詢師')).map(e => `<option value="${esc(e.id)}">${esc(e.name)} ${esc(e.nick)}（${esc(e.clinic || '')}${esc(e.template)}，到職 ${esc(e.joined)}）</option>`).join('')}</select></span>
       <label>評分主管</label><select id="scorer" class="input" style="height:42px">${mg.map(m => `<option value="${esc(m.email)}" ${/經理/.test(m.title) ? 'selected' : ''}>${esc(m.name)}（${esc(m.title)}）</option>`).join('')}</select>
       <label>評語主管</label><span id="cm">${mg.map(m => `<label style="margin-right:12px;white-space:nowrap"><input type="checkbox" value="${esc(m.email)}"> ${esc(m.name)}</label>`).join('')}</span>
-      <label>寄通知</label><label><input type="checkbox" id="nt" checked> 建立後寄信通知評分主管</label></div>
+      <label>寄通知</label><label><input type="checkbox" id="nt" checked> 建立後寄信通知評分主管與評語主管</label></div>
     <button class="btn primary" id="mk" style="margin-top:12px">建立</button></div>
   <div class="tbl"><table class="t"><tr><th>新人</th><th>建立</th><th>狀態</th><th>進度</th><th></th></tr>
   ${list.map(p => { const g = p.prog || {}; return `<tr><td><b>${p.test ? '【測試】' : ''}${esc(p.name)}</b><br><span class="muted">${esc(p.clinic)} ${esc(p.type)}・評分 ${esc(mgrName(p.scorer))}</span></td><td class="muted">${esc(p.created)}</td>
@@ -674,7 +712,7 @@ function pbDetail(id) {
   const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
   m.innerHTML = `<div class="box detail" style="max-width:980px;margin:20px 0" id="pbd">
     <div style="display:flex;justify-content:space-between;gap:8px"><div><b style="font-size:20px">${p.test ? '【測試】' : ''}${esc(p.name)}・升正考核</b><div class="muted">${esc([p.clinic, p.type, p.joined && '到職 ' + p.joined, '建立 ' + p.created].filter(Boolean).join('・'))}</div></div>
-      <span class="noprint"><button class="btn" id="pr" style="height:40px">列印／PDF</button> <button class="btn" id="cl" style="height:40px">關閉</button></span></div>
+      <span class="noprint">${p.status === '進行中' ? '<button class="btn" id="pbn" style="height:40px">寄通知給未完成的主管</button> ' : ''}<button class="btn" id="pr" style="height:40px">列印／PDF</button> <button class="btn" id="cl" style="height:40px">關閉</button></span></div>
     <div class="summary"><div class="row"><span>① 試用期滿考核（≥${passLines.form} 且無 D）</span><b>${rv ? `${rv.total} 分　${ok(rv.pass)}` : '未完成'}</b></div>
       <div class="row"><span>② 筆試（≥${passLines.exam}）</span><b>${eg ? `${eg.total} 分　${ok(eg.pass)}` : ea ? '已交卷・待評分' : '未完成'}</b></div>
       <div class="row"><span>③ 銷售演練（≥${passLines.drill}）</span><b>${lastDrill ? `${lastDrill.total}${lastDrill.bonus ? '+' + lastDrill.bonus : ''} 分・${esc(lastDrill.decision)}　${ok(drillOk(lastDrill))}` : '未完成'}</b></div>
@@ -705,6 +743,7 @@ function pbDetail(id) {
   document.body.appendChild(m);
   $('#cl', m).onclick = () => m.remove();
   $('#hrAudio', m).onclick = () => pbHrAudio(p, drills);
+  if ($('#pbn', m)) $('#pbn', m).onclick = async e => { setBusy(e.target, true, '寄送中…'); const r = await api('pbNotify', { id }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast(r.sent.length ? '已寄給：' + r.sent.join('、') : '大家都完成了，沒有寄信'); };
   m.querySelectorAll('[data-hrd]').forEach(b => b.onclick = () => pbHrDrill(p, recs[Number(b.dataset.hrd)]));
   $('#pr', m).onclick = () => { $('#printArea').innerHTML = `<div class="page">${$('#pbd', m).innerHTML}</div>`; setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
   m.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => { const [part, email] = b.dataset.rs.split('|'); if (!confirm('退回後主管可以重新填寫這個部分。確定？')) return; const r = await api('resetPbPart', { id, part, email }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); m.remove(); await loadData(); });
