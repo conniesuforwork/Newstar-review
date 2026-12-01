@@ -99,6 +99,10 @@ function viewHome() {
       <div class="grid2">${h.probations.map(p => `<button class="person" data-pb="${esc(p.id)}" style="border:2px solid ${p.test ? 'var(--warn)' : 'var(--navy)'}">
         <span style="flex:1"><span class="nm">${p.test ? '【測試】' : ''}${esc(p.name)}</span><br><span class="meta">${esc([p.clinic, p.type, '升正考核'].filter(Boolean).join('・'))}</span></span>
         <span class="pill ${pbDoneAll(p) ? 'done' : 'draft'}">${pbProgText(p)}</span></button>`).join('')}</div>` : ''}
+    ${h.selfView && h.selfView.open && list.length ? (() => { const ppl = [...new Map(list.map(a => [a.empId, a])).values()]; const n = ppl.filter(a => h.selfs[a.empId]).length;
+      return `<div class="section-title"><b>部屬年度自評</b><span class="muted">已送出 ${n} / ${ppl.length}</span></div><div class="grid2">${ppl.map(a => `<button class="person" data-self="${esc(a.empId)}">
+        <span style="flex:1"><span class="nm">${esc(a.name)}${a.nick ? ' ' + esc(a.nick) : ''}</span><br><span class="meta">${esc([a.clinic, a.template].filter(Boolean).join('・'))}</span></span>
+        <span class="pill ${h.selfs[a.empId] ? 'done' : 'todo'}">${h.selfs[a.empId] ? '查看自評' : '未送出'}</span></button>`).join('')}</div>`; })() : ''}
     ${notOpen}
     ${first.length ? `<div class="section-title"><b>您是第一評核人</b><span class="muted">填行為分數＋自我期許＋加扣分</span></div><div class="grid2">${first.map(row).join('')}</div>` : ''}
     ${second.length ? `<div class="section-title"><b>您是第二評核人</b><span class="muted">只填行為分數</span></div><div class="grid2">${second.map(row).join('')}</div>` : ''}
@@ -108,6 +112,14 @@ function viewHome() {
   $('#out').onclick = () => { sessionStorage.removeItem('xs_token'); viewLogin(); };
   if ($('#prac')) $('#prac').onclick = loadPractice;
   app.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => openPb(b.dataset.pb));
+  app.querySelectorAll('[data-self]').forEach(b => b.onclick = () => {
+    const c = h.selfs[b.dataset.self], a = list.find(x => x.empId === b.dataset.self);
+    if (!c) return toast(`${a.name} 尚未送出自評`);
+    const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+    m.innerHTML = `<div class="box" style="max-width:720px;margin:20px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:18px">${esc(a.name)} 的年度自評</b><button class="btn" id="cl" style="height:36px">關閉</button></div>
+      ${(c.q || []).map((q, i) => `<div style="margin-top:12px"><b>${i + 1}. ${esc(q.t)}</b><div class="cmt">${esc((c.a || {})[q.t] || '')}</div></div>`).join('')}</div>`;
+    document.body.appendChild(m); $('#cl', m).onclick = () => m.remove(); m.onclick = e => { if (e.target === m) m.remove(); };
+  });
   app.querySelectorAll('.person[data-k]').forEach(b => b.onclick = () => {
     if (b.getAttribute('aria-disabled')) return toast(c.isOpen ? '已送出，需修改請聯繫人資' : '目前不在填寫期間');
     const [id, role] = b.dataset.k.split('#');
