@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>欣莘醫美集團｜年度人員自評</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="common.js"></script>
+<script>
+const app = document.getElementById('app');
+const TK = 'xs_self_token';
+let D = null, saveT = null;
+// 測試網址：self.html#t=xxxx
+(function () { const m = /#t=([\w-]+)/.exec(location.hash); if (m) { sessionStorage.setItem(TK, m[1]); sessionStorage.setItem('xs_self_test', '1'); history.replaceState(null, '', location.pathname); } })();
+async function sapi(action, data = {}, opt = {}) { sessionStorage.setItem('xs_token', sessionStorage.getItem(TK) || ''); const r = await api(action, data, { ...opt, noReload: true }); if (r.relogin) { sessionStorage.removeItem(TK); toast('登入已過期，請重新登入', 'bad'); viewLogin(); } return r; }
+
+function viewLogin() {
+  app.innerHTML = `<div class="topbar"><div class="brand">欣莘醫美集團</div><h1>年度人員自評</h1><div class="sub">請用工號與個人 Email 登入</div></div>
+  <div class="wrap center" style="max-width:440px"><div class="card">
+    <label class="muted" for="id">工號</label><input id="id" class="input" autocomplete="username" style="margin:6px 0 12px;text-transform:uppercase" placeholder="例：NASN052">
+    <label class="muted" for="em">個人 Email</label><input id="em" class="input" type="email" autocomplete="email" style="margin:6px 0 12px">
+    <button id="send" class="btn block">寄送驗證碼</button>
+    <div id="s2" class="hidden" style="margin-top:16px"><div class="muted" id="msg" style="margin-bottom:8px"></div>
+      <label class="muted" for="code">驗證碼</label><input id="code" class="input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="margin:6px 0 12px;letter-spacing:6px;font-size:20px">
+      <button id="go" class="btn primary block">登入</button></div></div>
+    <p class="note">工號或 Email 不對、收不到信，請聯繫人資</p></div>`;
+  $('#send').onclick = async e => {
+    const empId = $('#id').value.trim(), email = $('#em').value.trim();
+    if (!empId || !email) return toast('請輸入工號與 Email', 'bad');
+    setBusy(e.target, true, '寄送中…'); const r = await api('requestSelfOtp', { empId, email }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); $('#msg').textContent = r.message; $('#s2').classList.remove('hidden'); $('#code').focus();
+  };
+  $('#go').onclick = async e => {
+    setBusy(e.target, true, '驗證中…'); const r = await api('verifySelfOtp', { empId: $('#id').value.trim(), code: $('#code').value.trim() }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad'); sessionStorage.setItem(TK, r.token); sessionStorage.removeItem('xs_self_test'); load();
+  };
+}
+async function load() {
+  app.innerHTML = '<div class="wrap center"><p class="muted" style="text-align:center">載入中…</p></div>';
+  const r = await sapi('getSelf');
+  if (!r.ok) { if (!r.relogin) { sessionStorage.removeItem(TK); toast(r.error, 'bad'); viewLogin(); } return; }
+  D = r; render();
+}
+const dKey = () => `xs_selfdraft_${D.emp.id}_${D.test ? 't' : 'r'}`;
+function answers() {
+  const local = (() => { try { return JSON.parse(localStorage.getItem(dKey()) || 'null'); } catch (e) { return null; } })();
+  return Object.assign({}, (D.record && D.record.content && D.record.content.a) || {}, local || {});
+}
+function render() {
+  const w = D.win, rec = D.record, sent = rec && rec.status === '已送出';
+  const canEdit = !sent && (D.test || w.open);
+  const a = sent ? (rec.content.a || {}) : answers();
+  const qs = sent && rec.content.q ? rec.content.q : D.questions;
+  const filled = qs.filter(q => String(a[q.t] || '').trim()).length;
+  app.innerHTML = `${D.test ? '<div class="practice-bar"><b>測試模式</b><span>這是測試用的虛擬員工，資料不列入正式紀錄</span></div>' : ''}
+  <div class="topbar"><div class="brand">欣莘醫美集團・2026 年度人員自評</div>
+    <div style="display:flex;justify-content:space-between;align-items:center"><h1>${esc(D.emp.name)}</h1><button id="out" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">登出</button></div>
+    <div class="sub">${esc([D.emp.dept, D.emp.clinic, D.emp.template].filter(Boolean).join('・'))}・填寫期間 ${esc(w.start)} – ${esc(w.end)}</div></div>
+  <div class="wrap" style="max-width:760px">
+    ${sent ? `<div class="card" style="border:2px solid var(--ok)"><b style="color:var(--ok)">已送出</b><div class="muted">送出時間：${esc(rec.submitted)}。如需修改請聯繫人資。</div></div>` :
+      rec && rec.status === '已退回' ? '<div class="warnbox">人資已退回您的自評，請修改後再送出。</div>' :
+      !canEdit ? `<div class="card"><b>${w.before ? '自評尚未開放' : '自評已截止'}</b><div class="muted">填寫期間：${esc(w.start)} – ${esc(w.end)}</div></div>` :
+      '<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">請回顧今年的工作，具體寫下事情與結果。內容會自動暫存，可以分次填寫；<b>送出後就不能再修改</b>。你的直屬主管在年終考核時會看到這份自評。</div>'}
+    ${qs.map((q, i) => `<div class="card"><b style="font-size:17px">${i + 1}. ${esc(q.t)}</b>${q.hint ? `<div class="muted">${esc(q.hint)}</div>` : ''}
+      ${canEdit ? `<textarea class="input" rows="6" data-q="${esc(q.t)}" style="margin-top:8px">${esc(a[q.t] || '')}</textarea>` : `<div class="cmt" style="margin-top:8px;white-space:pre-wrap">${esc(a[q.t] || '') || '<span class="muted">（未填寫）</span>'}</div>`}</div>`).join('')}
+    ${canEdit ? `<div class="actions"><button id="save" class="btn">暫存</button><button id="sub" class="btn primary" ${filled < qs.length ? 'disabled' : ''}>確認送出</button></div>
+      <p class="note ${filled < qs.length ? 'bad' : ''}" id="nt">${filled < qs.length ? `還有 ${qs.length - filled} 題未填寫` : '送出後無法修改'}</p>` : ''}
+  </div>`;
+  $('#out').onclick = () => { sessionStorage.removeItem(TK); viewLogin(); };
+  if (!canEdit) return;
+  const collect = () => { const o = {}; app.querySelectorAll('[data-q]').forEach(t => o[t.dataset.q] = t.value); return o; };
+  const status = () => { const o = collect(), n = qs.filter(q => String(o[q.t] || '').trim()).length; $('#sub').disabled = n < qs.length;
+    $('#nt').className = 'note' + (n < qs.length ? ' bad' : ''); $('#nt').textContent = n < qs.length ? `還有 ${qs.length - n} 題未填寫` : '送出後無法修改'; };
+  const serverSave = async (quiet) => { const r = await sapi('saveSelf', { content: { a: collect() } }); if (!quiet) toast(r.ok ? '已暫存' : r.error, r.ok ? '' : 'bad'); };
+  app.querySelectorAll('[data-q]').forEach(t => t.oninput = () => { localStorage.setItem(dKey(), JSON.stringify(collect())); status(); clearTimeout(saveT); saveT = setTimeout(() => serverSave(true), 4000); });
+  $('#save').onclick = () => serverSave(false);
+  $('#sub').onclick = async e => {
+    if (!confirm('確定送出自評？送出後就不能再修改。')) return;
+    setBusy(e.target, true, '送出中…'); clearTimeout(saveT);
+    const r = await sapi('saveSelf', { content: { a: collect() }, submit: true }); setBusy(e.target, false);
+    if (!r.ok) return toast(r.error, 'bad');
+    localStorage.removeItem(dKey()); toast('已送出，謝謝！'); load();
+  };
+}
+if (sessionStorage.getItem(TK)) load(); else viewLogin();
+</script>
+</body>
+</html>
