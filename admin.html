@@ -589,7 +589,7 @@ function tabSelf() {
   <div class="tbl"><table class="t"><tr><th>員工</th><th>部門</th><th>狀態</th><th>時間</th><th></th></tr>
   ${elig.map(e => { const r = by[e.id]; return `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.id)}</span>${e.email ? '' : ' <span class="pill back">缺 Email</span>'}</td><td>${esc(e.dept)}<br><span class="muted">${esc(e.template)}</span></td>
     <td>${r ? `<span class="pill ${r.status === '已送出' ? 'done' : r.status === '已退回' ? 'back' : 'draft'}">${esc(r.status === '暫存' ? '填寫中' : r.status)}</span>` : '<span class="pill todo">未填寫</span>'}</td><td class="muted">${esc(r ? (r.submitted || r.at) : '')}</td>
-    <td>${r ? `<button class="btn" style="height:34px" data-sv="${esc(e.id)}">查看</button>` : ''} ${r && r.status === '已送出' ? `<button class="btn warn" style="height:34px" data-sr="${esc(e.id)}">退回</button>` : ''}</td></tr>`; }).join('')}</table></div>`;
+    <td>${r ? `<button class="btn" style="height:34px" data-sv="${esc(e.id)}">查看</button>` : ''} ${r && r.status === '已送出' ? `<button class="btn warn" style="height:34px" data-sr="${esc(e.id)}">退回</button>` : ''}${(!r || r.status !== '已送出') && e.email ? ` <button class="btn" style="height:34px" data-sm="${esc(e.id)}">補寄通知</button>` : ''}</td></tr>`; }).join('')}</table></div>`;
   const q = A.data.selfQ.map(x => ({ ...x }));
   $('#sq').querySelectorAll('[data-qt]').forEach(i => i.oninput = () => q[i.dataset.qt].t = i.value);
   $('#sq').querySelectorAll('[data-qh]').forEach(i => i.oninput = () => q[i.dataset.qh].hint = i.value);
@@ -616,6 +616,12 @@ function tabSelf() {
     ${(r.content.q || A.data.selfQ).map((qq, i) => `<h3>${i + 1}. ${esc(qq.t)}</h3>${qq.hint ? `<div class="muted">${esc(qq.hint)}</div>` : ''}<div class="cmt">${esc((r.content.a || {})[qq.t] || '')}</div>`).join('')}</div>`).join('');
   $('#body').querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { const r = by[b.dataset.sv]; const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
     m.innerHTML = `<div class="box detail" style="max-width:760px;margin:20px 0"><div style="text-align:right"><button class="btn" id="cl" style="height:36px">關閉</button></div>${view([r])}</div>`; document.body.appendChild(m); $('#cl', m).onclick = () => m.remove(); });
+  $('#body').querySelectorAll('[data-sm]').forEach(b => b.onclick = async () => {
+    const e = elig.find(x => x.id === b.dataset.sm); if (!e) return;
+    if (!confirm(`確定補寄自評通知給 ${e.name}（${e.email}）嗎？`)) return;
+    setBusy(b, true, '寄送中…'); const r = await api('resendSelf', { empId: e.id }); setBusy(b, false);
+    if (!r.ok) return toast(r.error, 'bad'); toast(`已補寄給 ${r.name}（${r.email}）`);
+  });
   $('#body').querySelectorAll('[data-sr]').forEach(b => b.onclick = async () => { if (!confirm('退回後此員工可以重新修改並送出。確定？')) return; const r = await api('resetSelf', { empId: b.dataset.sr }); if (!r.ok) return toast(r.error, 'bad'); toast('已退回'); await loadData(); });
   $('#sprint').onclick = () => { const list = recs.filter(r => r.status === '已送出'); if (!list.length) return toast('還沒有人送出'); $('#printArea').innerHTML = view(list); setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
 }
