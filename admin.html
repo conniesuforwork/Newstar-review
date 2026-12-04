@@ -6,7 +6,7 @@
 <title>欣莘考核系統｜人資後台</title>
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <style>
 .tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
@@ -621,7 +621,7 @@ function tabSelf() {
 }
 
 /* ===== 自動寄信 ===== */
-const AUTO_TYPES = { '自評開放通知': '全員：自評開放通知', '自評未送出提醒': '自評還沒送出的人', '主管自評查看通知': '主管：可查看部屬自評', '年終開放通知': '主管：年終考核開放',
+const AUTO_TYPES = { '自評開放通知': '全員：自評開放通知', '自評未送出提醒': '自評還沒送出的人', '主管自評未交提醒': '主管：部屬自評未交名單', '主管自評查看通知': '主管：可查看部屬自評', '年終開放通知': '主管：年終考核開放',
   '年終未完成提醒': '還沒評完的主管', '升正未完成提醒': '升正考核還沒完成的主管', '練習開放通知': '主管：練習模式開放' };
 function tabAuto() {
   const rows = A.data.auto.map(r => ({ ...r }));
@@ -744,7 +744,9 @@ function pbDetail(id) {
     <h3>主管評語</h3>${p.commenters.map(em => { const c = cms.filter(r => r.email === em).pop(); return `<div class="cmt"><b>${esc(mgrName(em))}</b>　${c && c.p ? esc(c.p.text) : '<span class="muted">尚未填寫</span>'} ${c ? reset('comment', mgrName(em) + ' 評語', em) : ''}</div>`; }).join('')}
     <div class="noprint" style="margin-top:12px"><b>評語主管</b>：${A.data.managers.map(mm => `<label style="margin-right:10px;white-space:nowrap"><input type="checkbox" data-cmu value="${esc(mm.email)}" ${p.commenters.includes(mm.email) ? 'checked' : ''}> ${esc(mm.name)}</label>`).join('')}
       <button class="btn" style="height:32px" id="cmsave">更新評語主管</button></div>
-    <h3>HR 最終確認</h3>${hr ? `<div class="cmt"><b>${esc(hr.result)}${hr.months ? ' ' + hr.months + ' 個月' : ''}</b>　${esc(hr.note || '')}\n確認時間：${esc(new Date(hr.at).toLocaleString('zh-TW'))}</div>` :
+    <h3>HR 最終確認</h3>${hr ? `<div class="cmt"><b>${esc(hr.result)}${hr.months ? ' ' + hr.months + ' 個月' : ''}</b>　${esc(hr.note || '')}\n確認時間：${esc(new Date(hr.at).toLocaleString('zh-TW'))}</div>
+      ${hr.result === '正式任用' ? `<h3>轉正賀卡</h3><div class="noprint" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${g.award ? `<span class="pill done">已寄出 ${esc(g.award.at)}（${g.award.n} 位）</span>` : '<span class="muted">尚未寄出</span>'}
+        <button class="btn primary" id="award" style="height:40px">${g.award ? '查看／重新寄出賀卡' : '製作並寄出賀卡'}</button></div>` : ''}` :
       `<div class="noprint"><div style="display:flex;gap:6px;flex-wrap:wrap">${['正式任用', '延長試用', '不予任用'].map(o => `<button class="chip" data-hr="${o}">${o}</button>`).join('')}</div>
       <div id="hm" class="hidden" style="margin-top:8px"><label class="muted">延長月數 <select id="hmon">${[1, 2, 3].map(n => `<option>${n}</option>`).join('')}</select></label></div>
       <textarea id="hnote" class="input" rows="2" placeholder="備註（選填）" style="margin-top:8px"></textarea>
@@ -753,6 +755,7 @@ function pbDetail(id) {
   document.body.appendChild(m);
   $('#cl', m).onclick = () => m.remove();
   $('#hrAudio', m).onclick = () => pbHrAudio(p, drills);
+  if ($('#award', m)) $('#award', m).onclick = () => pbAward(p, hr, () => { m.remove(); });
   if ($('#pbn', m)) $('#pbn', m).onclick = async e => { setBusy(e.target, true, '寄送中…'); const r = await api('pbNotify', { id }); setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast(r.sent.length ? '已寄給：' + r.sent.join('、') : '大家都完成了，沒有寄信'); };
   m.querySelectorAll('[data-hrd]').forEach(b => b.onclick = () => pbHrDrill(p, recs[Number(b.dataset.hrd)]));
   $('#pr', m).onclick = () => { $('#printArea').innerHTML = `<div class="page">${$('#pbd', m).innerHTML}</div>`; setTimeout(() => { window.print(); setTimeout(() => $('#printArea').innerHTML = '', 500); }, 50); };
@@ -768,6 +771,128 @@ function pbDetail(id) {
     setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad'); toast('已結案'); m.remove(); await loadData();
   };
   if ($('#cancel', m)) $('#cancel', m).onclick = async () => { if (!confirm('取消這份考核？主管將看不到它。')) return; const r = await api('updatePb', { id, status: '已取消' }); if (!r.ok) return toast(r.error, 'bad'); m.remove(); await loadData(); };
+}
+// ===== 轉正賀卡 =====
+function awardKey(tpl) {
+  tpl = String(tpl || '');
+  if (/營業部經理|店長|主管|護理長|財務長/.test(tpl)) return '主管';
+  if (/諮詢師/.test(tpl)) return '諮詢師';
+  if (/美容師/.test(tpl)) return '美容師';
+  if (/護理師/.test(tpl)) return '護理師';
+  if (/櫃台|櫃檯/.test(tpl)) return '櫃台';
+  if (tpl === '客服') return '客服';
+  if (/公關|影音|BD|行銷/.test(tpl)) return '行銷';
+  if (/財務|特助/.test(tpl)) return '財務';
+  return '通用';
+}
+async function drawAward(cv, d) {
+  const W = 1080, H = 1350, x = cv.getContext('2d'); cv.width = W; cv.height = H;
+  const SERIF = '"Noto Serif TC", "Noto Serif CJK TC", serif', SANS = '"Noto Sans TC", "Noto Sans CJK TC", sans-serif';
+  try { await Promise.all(['700 128px "Noto Serif TC"', '500 30px "Noto Serif TC"', '500 28px "Noto Sans TC"'].map(f => document.fonts.load(f, '欣莘吳品秀測試'))); } catch (e) {}
+  const GOLD = '#C9A86A';
+  const g = x.createRadialGradient(W / 2, H * .3, 0, W / 2, H * .3, H * .75); g.addColorStop(0, '#22406A'); g.addColorStop(1, '#0F1D33');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const rr = (a, b, w, h, r) => { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); x.stroke(); };
+  x.strokeStyle = GOLD; x.lineWidth = 2; rr(44, 44, W - 88, H - 88, 6);
+  x.strokeStyle = 'rgba(201,168,106,.45)'; x.lineWidth = 1; rr(58, 58, W - 116, H - 116, 4);
+  x.strokeStyle = GOLD; x.lineWidth = 3;
+  [[72, 72, 1, 1], [W - 72, 72, -1, 1], [72, H - 72, 1, -1], [W - 72, H - 72, -1, -1]].forEach(([a, b, sx, sy]) => { x.beginPath(); x.moveTo(a, b + 38 * sy); x.lineTo(a, b); x.lineTo(a + 38 * sx, b); x.stroke(); });
+  const text = (t, y, font, color, sp = 0) => {
+    x.font = font; x.fillStyle = color; x.textBaseline = 'alphabetic';
+    const ch = [...String(t)], ws = ch.map(c => x.measureText(c).width), tw = ws.reduce((a, b) => a + b, 0) + sp * (ch.length - 1);
+    let cx = W / 2 - tw / 2; ch.forEach((c, i) => { x.fillText(c, cx, y); cx += ws[i] + sp; });
+  };
+  text('欣莘醫美集團', 192, `500 22px ${SERIF}`, GOLD, 11);
+  text('NEWSTAR AESTHETIC GROUP', 228, `400 15px ${SANS}`, '#B8C7DE', 5.3);
+  x.save(); x.translate(W / 2 - 43, 274); x.scale(.86, .86); x.strokeStyle = GOLD; x.lineWidth = 3.5;
+  x.beginPath(); [[50, 4], [61, 38], [96, 38], [68, 59], [79, 94], [50, 73], [21, 94], [32, 59], [4, 38], [39, 38]].forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.closePath(); x.stroke();
+  x.fillStyle = GOLD; x.beginPath(); x.arc(50, 52, 6, 0, Math.PI * 2); x.fill(); x.restore();
+  text('正式任用賀卡', 430, `500 30px ${SERIF}`, '#E7D3A8', 18);
+  text('CONGRATULATIONS', 466, `400 18px ${SANS}`, '#B8C7DE', 8);
+  text(d.name, 660, `700 128px ${SERIF}`, '#FFFFFF', 15);
+  let y = 660;
+  if (d.en) { text(String(d.en).toUpperCase(), 728, `400 26px ${SANS}`, GOLD, 8); y = 728; }
+  const ly = y + 52, lg = x.createLinearGradient(W / 2 - 210, 0, W / 2 + 210, 0); lg.addColorStop(0, 'rgba(201,168,106,0)'); lg.addColorStop(.5, GOLD); lg.addColorStop(1, 'rgba(201,168,106,0)');
+  x.fillStyle = lg; x.fillRect(W / 2 - 210, ly, 420, 1);
+  // 職位｜院區（標籤金色、內容淺色）
+  const meta = (parts, yy) => {
+    x.font = `500 28px ${SANS}`; const sp = 3.4, seg = [];
+    parts.forEach((p, i) => { if (i) seg.push({ t: '　｜　', c: '#E7ECF4' }); seg.push({ t: p[0], c: GOLD }); seg.push({ t: '　' + p[1], c: '#E7ECF4' }); });
+    const all = seg.map(s => [...s.t].map(c => ({ c, col: s.c }))).flat(), ws = all.map(o => x.measureText(o.c).width);
+    let cx = W / 2 - (ws.reduce((a, b) => a + b, 0) + sp * (all.length - 1)) / 2;
+    all.forEach((o, i) => { x.fillStyle = o.col; x.fillText(o.c, cx, yy); cx += ws[i] + sp; });
+  };
+  const row1 = [['職位', d.title]]; if (d.clinic) row1.push(['院區', d.clinic]);
+  meta(row1, ly + 78); meta([['正式任用', d.date]], ly + 131);
+  const lines = String(d.msg || '').split('\n').slice(0, 5);
+  lines.forEach((l, i) => text(l, ly + 218 + i * 50, `500 25px ${SERIF}`, '#DCE3EE', 0));
+  text('— 欣莘醫美集團 人資部 敬賀 —', H - 112, `400 18px ${SANS}`, '#8FA3C4', 5.4);
+}
+function pbAward(p, hr, done) {
+  const st = A.data.settings, emp = (A.data.allEmployees || []).find(e => e.id === p.empId) || {};
+  const tpl = emp.template || p.type || '';
+  const dt = new Date(hr.at), dateStr = `${dt.getFullYear()} 年 ${dt.getMonth() + 1} 月 ${dt.getDate()} 日`;
+  const clinic = emp.clinic && emp.clinic !== '—' ? (/[院店]$/.test(emp.clinic) ? emp.clinic : emp.clinic + '院') : (p.clinic && p.clinic !== '—' ? (/[院店]$/.test(p.clinic) ? p.clinic : p.clinic + '院') : '');
+  const d = { name: emp.name || p.name, en: /^[A-Za-z][A-Za-z .'-]*$/.test(emp.nick || '') ? emp.nick : '', title: /^諮詢師$/.test(tpl) ? '醫美諮詢師' : String(tpl).replace(/（.*?）|\(.*?\)/g, ''),
+    clinic, date: dateStr, msg: st['賀卡文字_' + awardKey(tpl)] || st['賀卡文字_通用'] || '' };
+  // 收件人：預設勾選 + 其他主管
+  const mgrs = A.data.managers || [], byEmail = em => mgrs.find(m => m.email === em);
+  const list = [], add = (email, label, why, on, title) => { email = String(email || '').trim().toLowerCase(); const ex = list.find(r => r.label === label && !email && !r.email);
+    if (email && list.some(r => r.email === email)) { const r = list.find(r => r.email === email); if (on && !r.on) r.on = true; if (why && !r.roles.includes(why)) r.roles.push(why); return; }
+    if (ex) return; list.push({ email, label, title: title || '', roles: [why], on: on && !!email }); };
+  add(emp.email, d.name, '本人', true);
+  [[emp.r1, '評核人'], [emp.r2, '評核人'], [p.scorer, '升正評分主管'], ...p.commenters.map(c => [c, '升正評語主管'])].forEach(([em, why]) => { if (em) add(em, byEmail(em)?.name || em, why, true, byEmail(em)?.title); });
+  add(A.data.adminEmail, 'HR', '人資', true);
+  mgrs.filter(m => /總監/.test(m.name + m.title)).forEach(m => add(m.email, '總監', '總監', true));
+  String(st['賀卡固定副本'] || '').split(/[,，\s]+/).filter(Boolean).forEach(em => add(em, em, '固定副本', true));
+  if (!String(st['賀卡固定副本'] || '').trim()) list.push({ email: '', label: '特助 詹心雅', roles: ['固定副本'], on: false, missing: true });
+  const fixedN = list.length;
+  mgrs.filter(m => m.active && !list.some(r => r.email === m.email)).forEach(m => list.push({ email: m.email, label: /總監/.test(m.name + m.title) ? '總監' : m.name, roles: [m.title || '主管'], on: false, other: true }));
+  list.forEach((r, i) => { if (!r.email && !r.missing) { r.missing = true; r.on = false; } });
+  const m = document.createElement('div'); m.className = 'modal'; m.style.alignItems = 'flex-start'; m.style.overflowY = 'auto';
+  m.innerHTML = `<div class="box" style="max-width:1060px;margin:20px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:20px">${p.test ? '【測試】' : ''}轉正賀卡・${esc(d.name)}</b><button class="btn" id="x" style="height:36px">關閉</button></div>
+    <div style="display:flex;gap:22px;flex-wrap:wrap;margin-top:12px">
+      <div style="flex:0 0 380px"><canvas id="cv" style="width:380px;height:475px;border-radius:10px;box-shadow:0 6px 20px rgba(15,29,51,.2)"></canvas>
+        <button class="btn" id="dl" style="width:100%;margin-top:10px;height:40px">下載圖片</button></div>
+      <div style="flex:1;min-width:300px">
+        <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="muted">姓名<input class="input" data-k="name" value="${esc(d.name)}"></label>
+          <label class="muted">英文名（可空白）<input class="input" data-k="en" value="${esc(d.en)}"></label>
+          <label class="muted">職位<input class="input" data-k="title" value="${esc(d.title)}"></label>
+          <label class="muted">院區（可空白）<input class="input" data-k="clinic" value="${esc(d.clinic)}"></label>
+          <label class="muted" style="grid-column:1/3">正式任用日<input class="input" data-k="date" value="${esc(d.date)}"></label></div>
+        <label class="muted" style="display:block;margin-top:8px">感性的話（建議 4 行、每行 18 字內）<textarea class="input" data-k="msg" rows="5">${esc(d.msg)}</textarea></label>
+        <div style="margin-top:4px"><button class="btn" id="her" style="height:32px;font-size:13px">你 → 妳</button> <button class="btn" id="him" style="height:32px;font-size:13px">妳 → 你</button></div>
+        <h3 style="margin-top:14px">收件人</h3><div id="rc" style="line-height:2"></div>
+        <div style="display:flex;gap:6px;margin-top:6px"><input class="input" id="more" placeholder="其他 Email（多個用逗號分開）" style="height:38px"></div>
+        <button class="btn primary" id="send" style="width:100%;height:46px;margin-top:14px">寄出賀卡</button>
+        ${p.prog && p.prog.award ? `<div class="muted" style="margin-top:6px">已於 ${esc(p.prog.award.at)} 寄出過，重新寄出會再寄一次。</div>` : ''}</div></div></div>`;
+  document.body.appendChild(m);
+  const rc = $('#rc', m);
+  const row = (r, i) => `<label style="display:block;${r.missing ? 'color:#9AA6B8' : ''}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''} ${r.missing ? 'disabled' : ''}> <b>${esc(r.label)}</b> <span class="muted">（${esc([r.title, ...r.roles].filter(Boolean).join('・'))}）${r.missing ? '— 尚未設定 Email' : esc(r.email && r.label !== r.email ? ' ' + r.email : '')}</span></label>`;
+  rc.innerHTML = list.slice(0, fixedN).map(row).join('') + (list.length > fixedN ? `<div class="muted" style="margin-top:6px">其他主管（可勾選）</div>` + list.slice(fixedN).map((r, j) => row(r, fixedN + j)).join('') : '');
+  rc.querySelectorAll('[data-i]').forEach(c => c.onchange = () => { list[Number(c.dataset.i)].on = c.checked; });
+  const cv = $('#cv', m); let timer;
+  const redraw = () => { clearTimeout(timer); timer = setTimeout(() => drawAward(cv, d), 120); };
+  m.querySelectorAll('[data-k]').forEach(el => el.oninput = () => { d[el.dataset.k] = el.value; redraw(); });
+  const swap = (a, b) => { d.msg = d.msg.split(a).join(b); $('[data-k=msg]', m).value = d.msg; redraw(); };
+  $('#her', m).onclick = () => swap('你', '妳'); $('#him', m).onclick = () => swap('妳', '你');
+  drawAward(cv, d);
+  $('#x', m).onclick = () => m.remove();
+  $('#dl', m).onclick = async () => { await drawAward(cv, d); const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = `轉正賀卡_${d.name}.png`; a.click(); };
+  $('#send', m).onclick = async e => {
+    const extra = $('#more', m).value.split(/[,，\s]+/).map(v => v.trim()).filter(Boolean);
+    const bad = extra.filter(v => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)); if (bad.length) return toast('Email 格式不正確：' + bad.join('、'), 'bad');
+    const sel = list.filter(r => r.on && r.email), to = [...new Set([...sel.map(r => r.email), ...extra.map(v => v.toLowerCase())])];
+    if (!to.length) return toast('請至少勾選一位收件人', 'bad');
+    const names = [...sel.map(r => r.label), ...extra];
+    if (!confirm(`確定要寄出「${d.name}」的轉正賀卡給以下 ${to.length} 位嗎？\n\n${names.join('、')}`)) return;
+    if (p.prog && p.prog.award && !confirm(`這張賀卡已於 ${p.prog.award.at} 寄出過，確定要再寄一次？`)) return;
+    setBusy(e.target, true, '寄送中…'); await drawAward(cv, d);
+    const r = await api('sendAward', { id: p.id, to, name: d.name, png: cv.toDataURL('image/png') });
+    setBusy(e.target, false); if (!r.ok) return toast(r.error, 'bad');
+    toast(`已寄出給 ${r.n} 位`); m.remove(); if (done) done(); await loadData();
+  };
 }
 function pbHrDrill(p, rec) {
   const ai = rec.p, n = rec.n, pass = Number(A.data.settings['升正演練合格']) || 80;
