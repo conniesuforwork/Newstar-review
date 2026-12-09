@@ -77,12 +77,19 @@ function render() {
   const collect = () => { const o = {}; app.querySelectorAll('[data-q]').forEach(t => o[t.dataset.q] = t.value); return o; };
   const status = () => { const o = collect(), n = qs.filter(q => String(o[q.t] || '').trim()).length; $('#sub').disabled = n < qs.length;
     $('#nt').className = 'note' + (n < qs.length ? ' bad' : ''); $('#nt').textContent = n < qs.length ? `還有 ${qs.length - n} 題未填寫` : '送出後無法修改'; };
-  const serverSave = async (quiet) => { const r = await sapi('saveSelf', { content: { a: collect() } }); if (!quiet) toast(r.ok ? '已暫存' : r.error, r.ok ? '' : 'bad'); };
+  let saving = null; // 同一時間只送一個存檔要求
+  const serverSave = async (quiet) => {
+    if (saving) { await saving; }
+    saving = sapi('saveSelf', { content: { a: collect() } });
+    const r = await saving; saving = null;
+    if (!quiet) toast(r.ok ? '已暫存' : r.error, r.ok ? '' : 'bad');
+  };
   app.querySelectorAll('[data-q]').forEach(t => t.oninput = () => { localStorage.setItem(dKey(), JSON.stringify(collect())); status(); clearTimeout(saveT); saveT = setTimeout(() => serverSave(true), 4000); });
   $('#save').onclick = () => serverSave(false);
   $('#sub').onclick = async e => {
     if (!confirm('確定送出自評？送出後就不能再修改。')) return;
     setBusy(e.target, true, '送出中…'); clearTimeout(saveT);
+    if (saving) { try { await saving; } catch (x) {} }
     const r = await sapi('saveSelf', { content: { a: collect() }, submit: true }); setBusy(e.target, false);
     if (!r.ok) return toast(r.error, 'bad');
     localStorage.removeItem(dKey()); toast('已送出，謝謝！'); load();
