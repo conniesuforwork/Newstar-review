@@ -569,7 +569,7 @@ function selfUrl() { return location.href.replace(/admin\.html.*$/, 'self.html')
 function tabSelf() {
   const w = A.data.selfWin, recs = A.data.self.filter(r => !r.test), tests = A.data.self.filter(r => r.test);
   const elig = A.data.allEmployees.filter(e => e.status !== '離職' && e.join);
-  const by = {}; recs.forEach(r => by[r.empId] = r);
+  const by = {}; recs.forEach(r => { const o = by[r.empId]; if (!o || (r.status === '已送出' && o.status !== '已送出') || (o.status !== '已送出' && r.at > o.at)) by[r.empId] = r; }); // 有重複時以「已送出」為準
   const sent = elig.filter(e => by[e.id] && by[e.id].status === '已送出').length, noMail = elig.filter(e => !e.email);
   const s = A.data.settings;
   $('#body').innerHTML = `<div class="stats"><div class="stat"><span>已送出</span><b>${sent} / ${elig.length}</b></div><div class="stat"><span>填寫中</span><b>${elig.filter(e => by[e.id] && by[e.id].status !== '已送出').length}</b></div>
