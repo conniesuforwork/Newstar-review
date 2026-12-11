@@ -279,7 +279,7 @@ function exportCsv(rows) {
 
 /* ===== 業績／KPI（月業績報表＋目標＋個人 KPI） ===== */
 const SRC = { '': '手動輸入', total: '總業績達成率（報表）', new: '新客業績達成率（報表）', old: '舊客業績達成率（報表）', closeRate: '新客成交率 ÷ 目標（報表）',
-  clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '舊客回購率 ÷ 目標（手動填實際值）', cash: '現金佔比 ÷ 目標（手動填實際值）',
+  clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '新客轉舊客再次回購率 ÷ 目標（營業報表）', cash: '現金佔比 ÷ 目標（營業報表）', product: '產品業績達成率（營業報表）',
   csTeam: '約客目標：團隊總到診（客服數據）', csPersonal: '約客目標：個人 CON 數（客服數據）', convG: 'G Line 轉換率 ÷ 目標（客服數據）', convFBL: 'FB Line 轉換率 ÷ 目標（客服數據）', convFBM: 'FB 私訊轉換率 ÷ 目標（客服數據）' };
 const CS_SRC = ['csTeam', 'csPersonal', 'convG', 'convFBL', 'convFBM'], CS_POINTS = ['csTeam', 'csPersonal'];
 const KY = () => A.kyear || String(new Date().getFullYear());
@@ -300,6 +300,71 @@ function clinicMetric(name, year) {
   const tc = tgOf(year).clinic[name] || {}; for (let i = 1; i <= 12; i++) T += (Number(tc[i]) || 0) * 1e4;
   return { total, T };
 }
+/* -- ⑤ 營業報表（產品業績、現金佔比、新客回購率） -- */
+function salesCons(c) { c = String(c || '').trim().replace(/^\*/, ''); const m = /\(([^)]+)\)/.exec(c); const full = m ? m[1].trim() : ''; const nick = c.split('(')[0].trim();
+  const all = A.data.allEmployees; return (full && all.find(e => e.name.trim() === full)) || (nick && all.find(e => e.nick && e.nick.toLowerCase() === nick.toLowerCase())) || (nick && all.find(e => e.name.trim() === nick)) || null; }
+function parseSales(wb, year, cut) {
+  const rows = [], end = Date.UTC(+year, cut, 0) / 864e5, dayOf = d => d instanceof Date ? Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) : (typeof d === 'number' ? Math.floor(d) - 25569 : null);
+  const num = v => Number(String(v ?? '').replace(/,/g, '')) || 0;
+  wb.SheetNames.forEach(sn => {
+    const mm = /^(\d{1,2})月\((長安|板橋|新竹|忠孝)\)$/.exec(sn.trim()); if (!mm || +mm[1] > cut) return;
+    const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
+    let h = -1; for (let r = 0; r < Math.min(6, g.length); r++) if ((g[r] || []).some(x => String(x ?? '').trim() === '付款日期')) { h = r; break; }
+    if (h < 0) return; const hd = g[h].map(x => String(x ?? '').replace(/\s/g, '')), ix = k => hd.indexOf(k);
+    const c = { nw: ix('新舊客'), d: ix('付款日期'), name: ix('顧客'), cons: ix('諮詢師'), big: ix('項目(大)'), small: ix('項目(小)'), total: ix('總額'), paid: ix('收款金額'), pay: ix('付款') };
+    if (c.d < 0 || c.name < 0 || c.cons < 0) return;
+    for (let r = h + 1; r < g.length; r++) { const x = g[r] || [], day = dayOf(x[c.d]), nm = String(x[c.name] ?? '').replace(/\s/g, '');
+      if (day == null || !nm || day > end) continue;
+      rows.push({ clinic: mm[2], month: +mm[1], day, name: nm, nw: String(x[c.nw] ?? '').trim(), cons: String(x[c.cons] ?? '').trim(), big: String(x[c.big] ?? '').trim(), small: String(x[c.small] ?? '').trim(), total: num(x[c.total]), paid: num(x[c.paid]), pay: String(x[c.pay] ?? '') }); }
+  });
+  return { rows, end };
+}
+function calcSales(rows, end) {
+  const people = {}, store = {}, unmatched = {}, P = id => (people[id] = people[id] || { prod: {}, paid: 0, cash: 0, rep: {}, coh: [] });
+  rows.forEach(r => { const e = salesCons(r.cons); if (!e) { if (r.cons) unmatched[r.cons] = (unmatched[r.cons] || 0) + 1; return; }
+    const p = P(e.id); p.name = e.name; p.paid += r.paid; if (/現金/.test(r.pay)) p.cash += r.paid; if (r.big === '銷售') p.prod[r.month] = (p.prod[r.month] || 0) + r.paid; });
+  const by = {}; rows.forEach(r => { if (r.nw !== '員工') (by[r.name] = by[r.name] || []).push(r); });
+  Object.values(by).forEach(rs => {
+    rs.sort((a, b) => a.day - b.day); const nr = rs.find(x => x.nw === '新客'); if (!nr) return; const d0 = nr.day;
+    if (rs.some(x => x.day < d0 && x.nw === '舊客')) return;
+    const first = rs.filter(x => x.day === d0), cnt = {}, ccl = {};
+    first.forEach(x => { if (x.cons && x.big !== '其他') cnt[x.cons] = (cnt[x.cons] || 0) + 1; ccl[x.clinic] = (ccl[x.clinic] || 0) + 1; });
+    const cons = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0] || '', clinic = Object.entries(ccl).sort((a, b) => b[1] - a[1])[0][0];
+    const unpaid = new Set(first.filter(x => x.paid < x.total).map(x => x.small + '|' + x.total));
+    const rep = rs.find(x => x.day > d0 && x.nw === '舊客' && x.big && x.big !== '其他' && !/針頭/.test(x.small) && !unpaid.has(x.small + '|' + x.total));
+    const gap = rep ? rep.day - d0 : null, e = salesCons(cons);
+    [[e ? P(e.id).rep : null], [(store[clinic] = store[clinic] || { rep: {} }).rep]].forEach(([t]) => { if (!t) return;
+      [30, 90, 180].forEach(W => { if (d0 > end - W) return; const a = (t[W] = t[W] || [0, 0]); a[0]++; if (gap != null && gap <= W) a[1]++; }); });
+  });
+  Object.values(people).forEach(p => delete p.coh);
+  return { people, store, unmatched };
+}
+function kpiSales() {
+  const y = KY(), S = A.cs['S' + y], defCut = new Date().getFullYear() === +y ? Math.max(1, new Date().getMonth()) : 12;
+  const pct = a => a && a[0] ? `${(a[1] / a[0] * 100).toFixed(1)}%（${a[1]}/${a[0]}）` : '—';
+  const show = d => { const emps = A.data.allEmployees.filter(e => d.people[e.id]);
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">${Object.entries(d.store).map(([c, v]) => `<div class="stat"><span>${esc(c)} 新客 90 天回購</span><b>${pct(v.rep[90])}</b></div><div class="stat"><span>${esc(c)} 180 天</span><b>${pct(v.rep[180])}</b></div>`).join('')}</div>
+    <div class="tbl"><table class="t"><tr><th>姓名</th><th>模板</th><th class="num">產品業績（銷售類）</th><th class="num">現金佔比</th><th class="num">新客回購 90 天</th><th class="num">180 天</th></tr>
+    ${emps.map(e => { const p = d.people[e.id], prod = Object.values(p.prod).reduce((s, v) => s + v, 0);
+      return `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.nick)}</span></td><td>${esc(e.template)}</td><td class="num">${prod.toLocaleString()}</td><td class="num">${p.paid ? (p.cash / p.paid * 100).toFixed(1) + '%' : '—'}</td><td class="num">${pct(p.rep[90])}</td><td class="num">${pct(p.rep[180])}</td></tr>`; }).join('')}</table></div>
+    ${Object.keys(d.unmatched || {}).length ? `<p class="muted" style="font-size:12px">未對應到員工（已離職或名稱不同，不影響計算）：${esc(Object.keys(d.unmatched).join('、'))}</p>` : ''}`; };
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳「各分店營業報表」Excel（工作表名稱像「11月(長安)」）。系統會自動算出每個人的<b>產品業績</b>（項目(大)＝銷售）、<b>現金佔比</b>、<b>新客回購率</b>（首次接待的新客，之後在 30／90／180 天內有「舊客」消費；不含尾款、手續費、麻醉與針頭），結果加密儲存。每次上傳會取代同年度的舊資料。</div>
+    <div class="card"><label class="muted">計算到 <select id="scut">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === (S?.cut || defCut) ? 'selected' : ''}>${i + 1} 月底</option>`).join('')}</select></label>
+      <input type="file" id="sf" accept=".xlsx,.xls" style="margin-left:8px"><div id="spv" style="margin-top:12px"></div></div>
+    <div class="card"><b>${y} 年目前資料</b>${S ? `<div class="muted" style="font-size:13px">檔案：${esc(S.file || '')}・計算到 ${S.cut} 月底・上傳 ${esc(S.at || '')}</div>${show(S)}` : '<p class="muted">還沒有上傳</p>'}</div>`;
+  $('#sf').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return; if (typeof XLSX === 'undefined') return toast('Excel 讀取元件載入失敗，請重新整理', 'bad');
+    $('#spv').innerHTML = '<p class="muted">讀取中，檔案較大請稍候…</p>';
+    try {
+      const cut = +$('#scut').value, wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      const { rows, end } = parseSales(wb, y, cut); if (!rows.length) return $('#spv').innerHTML = '<p class="note bad">找不到營業資料（需要「X月(院區)」工作表，且有「付款日期」「顧客」「諮詢師」欄位）</p>';
+      const d = { ...calcSales(rows, end), cut, file: f.name, at: new Date().toLocaleString('zh-TW'), n: rows.length };
+      $('#spv').innerHTML = `<b>預覽：${rows.length.toLocaleString()} 筆，計算到 ${cut} 月底</b>${show(d)}<button class="btn primary" id="ssave" style="margin-top:10px">儲存 ${y} 年營業報表結果</button>`;
+      $('#ssave').onclick = async e2 => { setBusy(e2.target, true); const r = await api('saveSales', { year: y, file: f.name, payload: await encryptFor(A.data.publicKey, d) }); setBusy(e2.target, false);
+        if (!r.ok) return toast(r.error, 'bad'); A.cs['S' + y] = d; toast('已儲存，請到「④ 個人 KPI 與計算」按「重新計算並儲存全部」'); kpiSales(); };
+    } catch (err) { $('#spv').innerHTML = `<p class="note bad">讀取失敗：${esc(err.message || err)}</p>`; }
+  };
+}
 const pctOf = (a, b) => (a == null || !b) ? null : Math.round(a / b * 1000) / 10;
 function sourceValue(e, it, year) {
   if (CS_SRC.includes(it.source)) return csValue(e, it, year);
@@ -309,23 +374,48 @@ function sourceValue(e, it, year) {
     case 'new': return { v: pctOf(m.newAmt, m.nT), txt: `${fmtW(m.newAmt)} ÷ ${fmtW(m.nT)}` };
     case 'old': return { v: pctOf(m.old, m.oT), txt: `${fmtW(m.old)} ÷ ${fmtW(m.oT)}` };
     case 'closeRate': return { v: m.rate == null ? null : pctOf(m.rate, m.closeT), txt: `成交率 ${m.rate == null ? '—' : m.rate.toFixed(1) + '%'}（${m.deal}/${m.newCnt}）÷ 目標 ${m.closeT ?? '—'}%` };
-    case 'repurchase': return { v: pctOf(m.rep, m.repT), txt: `回購率 ${m.rep ?? '—'}% ÷ 目標 ${m.repT ?? '—'}%` };
-    case 'cash': return { v: pctOf(m.cash, m.cashT), txt: `現金佔比 ${m.cash ?? '—'}% ÷ 目標 ${m.cashT ?? '—'}%` };
+    case 'repurchase': {
+      const sd = salesOf(e, year), W = repDaysOf(e, year);
+      if (sd) { const [n, k] = (sd.rep || {})[W] || [0, 0];
+        if (n < 5) return { v: null, na: true, txt: `${W} 天內可計算的新客只有 ${n} 位（少於 5 位，觀察期不足）→ 不計分，配分分給其他 KPI` };
+        const r = Math.round(k / n * 1000) / 10; return { v: pctOf(r, m.repT), txt: `回購率 ${r}%（${k}/${n}，${W} 天）÷ 目標 ${m.repT ?? '—'}%` }; }
+      return { v: pctOf(m.rep, m.repT), txt: `回購率 ${m.rep ?? '—'}% ÷ 目標 ${m.repT ?? '—'}%（尚未上傳營業報表，用手動值）` };
+    }
+    case 'cash': {
+      const sd = salesOf(e, year);
+      if (sd) { if (!sd.paid) return { v: null, txt: '營業報表中沒有她經手的收款' }; const r = Math.round(sd.cash / sd.paid * 1000) / 10; return { v: pctOf(r, m.cashT), txt: `現金佔比 ${r}%（${fmtW(sd.cash)} ÷ ${fmtW(sd.paid)}）÷ 目標 ${m.cashT ?? '—'}%` }; }
+      return { v: pctOf(m.cash, m.cashT), txt: `現金佔比 ${m.cash ?? '—'}% ÷ 目標 ${m.cashT ?? '—'}%（尚未上傳營業報表，用手動值）` };
+    }
+    case 'product': {
+      const sd = salesOf(e, year), S = A.cs['S' + year];
+      if (!sd && !S) return { v: null, txt: '尚未上傳營業報表' };
+      const cut = S.cut || 12; let act = 0; for (let i = 1; i <= cut; i++) act += ((sd || {}).prod || {})[i] || 0;
+      const T = prodTarget(e, year, cut); return { v: pctOf(act, T), txt: `1～${cut} 月產品 ${act.toLocaleString()} 元 ÷ 目標 ${T.toLocaleString()} 元` };
+    }
     default: {
       const cl = it.source.startsWith('clinic:') ? it.source.slice(7) : e.clinic;
       const c = clinicMetric(cl, year); return { v: pctOf(c.total, c.T), txt: `${cl}院區 ${fmtW(c.total)} ÷ ${fmtW(c.T)}` };
     }
   }
 }
+function salesOf(e, year) { const S = (A.cs || {})['S' + year]; return S ? (S.people || {})[e.id] || { prod: {}, paid: 0, cash: 0, rep: {} } : null; }
+function repDaysOf(e, year) { return Number(((tgOf(year).emp[e.id] || {}).repDays)) || 90; }
+// 在職月份：到職當年的月份才算；15 日以後到職，當月不算
+function prodEligible(e, year, i) {
+  const j = /^(\d{4})\D(\d{1,2})\D(\d{1,2})/.exec(e.joined || ''); if (!j) return true;
+  const jy = +j[1], jm = +j[2], jd = +j[3]; year = +year;
+  if (jy < year) return true; if (jy > year) return false; return jm < i || (jm === i && jd < 15);
+}
+function prodTarget(e, year, cut) { const te = tgOf(year).emp[e.id] || {}; let T = 0; for (let i = 1; i <= cut; i++) { const v = ((te.m || {})[i] || {}).p; T += (v == null ? (prodEligible(e, year, i) ? 1 : 0) : Number(v) || 0) * 1e4; } return T; }
 function fmtW(n) { return n ? (Math.round(n / 1000) / 10).toLocaleString() + ' 萬' : '0'; }
 
 function tabKpi() {
   const sub = A.ksub || 'up';
-  $('#body').innerHTML = `<div class="filters">${[['up', '① 月業績報表'], ['tg', '② 業績目標'], ['cs', '③ 客服數據'], ['per', '④ 個人 KPI 與計算']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}
+  $('#body').innerHTML = `<div class="filters">${[['up', '① 月業績報表'], ['tg', '② 業績目標'], ['cs', '③ 客服數據'], ['sl', '⑤ 營業報表'], ['per', '④ 個人 KPI 與計算']].map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${t}</button>`).join('')}
     <span style="flex:1"></span><label class="muted">年度 <select id="ky">${[2026, 2027, 2028].map(y => `<option ${String(y) === KY() ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div><div id="kb"></div>`;
   $('#body').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { A.ksub = b.dataset.sub; tabKpi(); });
   $('#ky').onchange = e => { A.kyear = e.target.value; tabKpi(); };
-  ({ up: kpiUpload, tg: kpiTargets, cs: kpiCs, per: kpiPersons })[sub]();
+  ({ up: kpiUpload, tg: kpiTargets, cs: kpiCs, sl: kpiSales, per: kpiPersons })[sub]();
 }
 
 /* -- ① 月業績報表上傳 -- */
@@ -398,17 +488,24 @@ function kpiUpload() {
 /* -- ② 業績目標 -- */
 function kpiTargets() {
   const y = KY(), t = JSON.parse(JSON.stringify(tgOf(y)));
-  const srcEmp = A.data.allEmployees.filter(e => e.status !== '離職' && (A.data.bankAll[e.template]?.items || []).some(i => ['total', 'new', 'old', 'closeRate', 'repurchase', 'cash'].includes(i.source)));
+  const srcEmp = A.data.allEmployees.filter(e => e.status !== '離職' && (A.data.bankAll[e.template]?.items || []).some(i => ['total', 'new', 'old', 'closeRate', 'repurchase', 'cash', 'product'].includes(i.source)));
+  const has = (e, ...ks) => (A.data.bankAll[e.template]?.items || []).some(i => ks.includes(i.source));
   const clinics = ['長安', '板橋', '新竹'];
   const mInputs = (key, i, val) => `<input class="input" style="height:34px;width:62px;padding:0 6px;font-size:13px" inputmode="decimal" data-k="${key}" data-i="${i}" value="${val ?? ''}">`;
   $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">業績目標以「萬」為單位（例：180 = 180 萬）。可以先在「每月」填一個數字按「套用 12 個月」，再個別修改不同的月份。成交率、回購率、現金佔比目標填百分比。資料加密儲存。</div>
   <div class="card"><b>院區目標（店長、經理的院區業績用）</b><div style="overflow-x:auto"><table class="t"><tr><th>院區</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}</tr>
     ${clinics.map(c => `<tr><td><b>${c}</b></td>${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('c|' + c, i + 1, (t.clinic[c] || {})[i + 1])}</td>`).join('')}</tr>`).join('')}</table></div></div>
-  ${srcEmp.map(e => { const te = t.emp[e.id] || {}, m = te.m || {}; return `<div class="card" data-e="${esc(e.id)}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}</span></b><span style="flex:1"></span>
-      <label class="muted">成交率% ${mInputs('r|' + e.id + '|close', 0, te.close)}</label><label class="muted">回購率% ${mInputs('r|' + e.id + '|rep', 0, te.rep)}</label><label class="muted">現金佔比% ${mInputs('r|' + e.id + '|cash', 0, te.cash)}</label></div>
-    <div style="overflow-x:auto;margin-top:8px"><table class="t"><tr><th></th><th>每月</th><th></th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}<th>全年</th></tr>
-      ${[['n', '新客'], ['o', '舊客']].map(([k, lb]) => `<tr><td>${lb}</td><td>${mInputs('q|' + e.id + '|' + k, 0, '')}</td><td><button class="btn" style="height:30px;font-size:12px;padding:0 8px" data-fill="${esc(e.id)}|${k}">套用 12 個月</button></td>
-        ${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('m|' + e.id + '|' + k, i + 1, (m[i + 1] || {})[k])}</td>`).join('')}<td class="g" data-sum="${esc(e.id)}|${k}"></td></tr>`).join('')}</table></div></div>`; }).join('')}
+  ${srcEmp.map(e => { const te = t.emp[e.id] || {}, m = te.m || {};
+    const rowsK = [...(has(e, 'total', 'new', 'old') ? [['n', '新客'], ['o', '舊客']] : []), ...(has(e, 'product') ? [['p', '產品']] : [])];
+    const pv = i => { const v = (m[i] || {}).p; return v != null ? v : (prodEligible(e, y, i) ? 1 : ''); };
+    return `<div class="card" data-e="${esc(e.id)}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(e.name)} <span class="muted">${esc(e.nick)}・${esc(e.template)}・${esc(e.clinic)}${e.joined ? '・到職 ' + esc(e.joined) : ''}</span></b><span style="flex:1"></span>
+      ${has(e, 'closeRate') ? `<label class="muted">成交率% ${mInputs('r|' + e.id + '|close', 0, te.close)}</label>` : ''}
+      ${has(e, 'repurchase') ? `<label class="muted">回購率% ${mInputs('r|' + e.id + '|rep', 0, te.rep)}</label><label class="muted">回購期限 <select class="input" style="height:34px;width:84px;padding:0 4px" data-k="r|${esc(e.id)}|repDays" data-i="0">${[90, 180].map(d => `<option value="${d}" ${(Number(te.repDays) || 90) === d ? 'selected' : ''}>${d} 天</option>`).join('')}</select></label>` : ''}
+      ${has(e, 'cash') ? `<label class="muted">現金佔比% ${mInputs('r|' + e.id + '|cash', 0, te.cash)}</label>` : ''}</div>
+    ${rowsK.length ? `<div style="overflow-x:auto;margin-top:8px"><table class="t"><tr><th></th><th>每月</th><th></th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}<th>全年</th></tr>
+      ${rowsK.map(([k, lb]) => `<tr><td>${lb}</td><td>${mInputs('q|' + e.id + '|' + k, 0, '')}</td><td><button class="btn" style="height:30px;font-size:12px;padding:0 8px" data-fill="${esc(e.id)}|${k}">套用 12 個月</button></td>
+        ${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('m|' + e.id + '|' + k, i + 1, k === 'p' ? pv(i + 1) : (m[i + 1] || {})[k])}</td>`).join('')}<td class="g" data-sum="${esc(e.id)}|${k}"></td></tr>`).join('')}</table>
+      ${has(e, 'product') ? '<div class="muted" style="font-size:12px;margin-top:4px">產品目標預設每月 1 萬，依到職日自動帶入（15 日以後到職，當月不算），可個別修改。</div>' : ''}</div>` : ''}</div>`; }).join('')}
   <button class="btn primary" id="tsave">儲存 ${y} 年目標</button>`;
   const sums = () => $('#kb').querySelectorAll('[data-sum]').forEach(td => { const [id, k] = td.dataset.sum.split('|'); let s = 0; $('#kb').querySelectorAll(`[data-k="m|${CSS.escape(id)}|${k}"]`).forEach(i => s += Number(i.value) || 0); td.textContent = s ? s + ' 萬' : ''; });
   sums(); $('#kb').querySelectorAll('input').forEach(i => i.oninput = sums);
@@ -439,10 +536,11 @@ function kpiPersons() {
       <table class="t" style="margin-top:8px"><tr><th>項目</th><th>配分</th><th>來源／計算</th><th class="num">達成率／輸入</th><th class="num">得分</th></tr>
       ${items.map(it => { let v, txt, inp = '';
         if (it.source) { const sv = sourceValue(e, it, y); v = sv.v; txt = sv.txt;
-          if (it.source === 'repurchase' || it.source === 'cash') inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-man="${it.source}" value="${esc(man[it.source] ?? '')}" placeholder="實際%">`; }
+          if ((it.source === 'repurchase' || it.source === 'cash') && !salesOf(e, y)) inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-man="${it.source}" value="${esc(man[it.source] ?? '')}" placeholder="實際%">`; }
         else { v = cur[it.name]; txt = it.conv === '達成率' ? '手動：輸入達成率 %' : '手動：輸入得分'; inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(v ?? '')}">`; }
         const isPts = CS_POINTS.includes(it.source);
-        const pts = it.source ? (v == null ? null : isPts ? v : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
+        const na = it.source && sourceValue(e, it, y).na;
+        const pts = na ? '不計' : it.source ? (v == null ? null : isPts ? v : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
         return `<tr><td>${esc(it.name)}</td><td>${it.w}</td><td class="muted" style="font-size:12px">${esc(SRC[it.source] || '')}<br>${esc(txt)}</td><td class="num">${inp || (v == null ? '—' : isPts ? '—' : v + '%')}</td><td class="num g">${pts ?? '—'}</td></tr>`; }).join('')}</table></div>`; }).join('')}`;
   $('#kb').querySelectorAll('input').forEach(i => i.oninput = () => { i.closest('[data-k]').dataset.dirty = '1'; });
   $('#recalc').onclick = async ev => {
@@ -453,7 +551,7 @@ function kpiPersons() {
       card.querySelectorAll('[data-man]').forEach(i => { const v = i.value.trim(); if (v === '') delete rec._m[i.dataset.man]; else rec._m[i.dataset.man] = Number(v); });
       A.kpi[e.id] = { ...(A.kpi[e.id] || {}), _m: rec._m };
       items.forEach(it => {
-        if (it.source) { const v = sourceValue(e, it, y).v; if (v != null) rec[it.name] = v; }
+        if (it.source) { const sv = sourceValue(e, it, y); if (sv.na) rec[it.name] = 'NA'; else if (sv.v != null) rec[it.name] = sv.v; }
         else { const i = card.querySelector(`[data-item="${CSS.escape(it.name)}"]`); const v = i ? i.value.trim() : ''; if (v !== '') rec[it.name] = Number(v); }
       });
       const r = await api('saveKpi', { empId: e.id, empName: e.name, payload: await encryptFor(A.data.publicKey, rec) });
