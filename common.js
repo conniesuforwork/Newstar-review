@@ -1,7 +1,7 @@
 /* 欣莘考核系統 — 前台共用程式（主管頁 index.html 與後台 admin.html 共用） */
 
 // ★ 部署 Apps Script 後，把網址貼在這裡
-const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
+const API_URL = 'https://script.google.com/macros/s/請貼上你的部署ID/exec';
 
 /* ---------------- API ---------------- */
 async function api(action, data = {}, { retries = 2, timeout = 30000, noReload = false } = {}) {
@@ -130,8 +130,13 @@ function computeEmployee(emp, tpl, r1, r2, kpi) {
   }
   if (r1) out.adj = adjOf(r1);
   let otherSum = 0, otherOk = true;
-  otherItems(tpl).forEach(it => {
-    const pts = otherPoints(it, kpi ? kpi[it.name] : null);
+  // KPI 值為 'NA'（無法計算，例如觀察期不足）時不計分，該項配分按比例分給其他 KPI 項目
+  const oi = otherItems(tpl), isNA = it => kpi && kpi[it.name] === 'NA';
+  const naW = oi.filter(isNA).reduce((s, it) => s + it.w, 0), kW = oi.filter(it => it.type === 'KPI' && !isNA(it)).reduce((s, it) => s + it.w, 0);
+  const scale = it => (naW && it.type === 'KPI' && kW) ? (kW + naW) / kW : 1;
+  oi.forEach(it => {
+    if (isNA(it)) { out.others.push({ name: it.name, w: it.w, input: 'NA', pts: 0, na: true }); return; }
+    let pts = otherPoints(it, kpi ? kpi[it.name] : null); if (pts != null) pts = round1(pts * scale(it));
     out.others.push({ name: it.name, w: it.w, input: kpi ? kpi[it.name] : null, pts });
     if (pts == null) otherOk = false; else otherSum += pts;
   });
@@ -190,4 +195,3 @@ function setBusy(btn, busy, text) {
 }
 
 if (typeof module !== 'undefined') module.exports = { catOf, round05, tierFromPct, otherPoints, behaviorScore, adjOf, gradeOf, computeEmployee, createKeys, unlockPrivateKey, encryptFor, decryptWith, BANDS };
-
