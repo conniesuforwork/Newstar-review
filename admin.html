@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2026-12-12">
 <style>
 .tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
 .tabs button{border:0;background:none;padding:14px 14px;font-weight:500;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
@@ -37,15 +37,17 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
 <div id="app"></div>
 <div id="printArea"></div>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="common.js"></script>
+<script src="common.js?v=2026-12-12"></script>
 <script>
+const PAGE_VERSION = '2026-12-12';
+function verTag() { const c = typeof APP_VERSION === 'undefined' ? '舊版' : APP_VERSION; return c === PAGE_VERSION ? `版本 ${PAGE_VERSION}` : `<span style="color:#ffb4a8">版本不一致：admin.html ${PAGE_VERSION}／common.js ${c}，請重新上傳</span>`; }
 const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
 const app = document.getElementById('app');
 const IDLE_MS = 10 * 60 * 1000;
 
 /* ===== 登入 ===== */
 function viewLogin() {
-  app.innerHTML = `<div class="topbar"><div class="brand">欣莘醫美集團</div><h1>考核系統・人資後台</h1><div class="sub">僅限管理者 Email</div></div>
+  app.innerHTML = `<div class="topbar"><div class="brand">欣莘醫美集團</div><h1>考核系統・人資後台</h1><div class="sub">僅限管理者 Email・${verTag()}</div></div>
   <div class="wrap center" style="max-width:440px"><div class="card">
     <label class="muted" for="em">管理者 Email</label><input id="em" class="input" type="email" autocomplete="email" style="margin:6px 0 12px">
     <button id="send" class="btn block">寄送驗證碼</button>
@@ -150,7 +152,7 @@ function render() {
   const fbNew = d.feedback.filter(f => f.status === '未處理').length;
   const pbTodo = (d.pb || []).filter(p => p.status === '進行中' && !p.test).length;
   app.innerHTML = `
-  <div class="topbar"><div class="brand">欣莘醫美集團・人資後台</div>
+  <div class="topbar"><div class="brand">欣莘醫美集團・人資後台・${verTag()}</div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1>${esc(c.name)}</h1>
     <span><button id="lk" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">上鎖</button>
     <button id="rf" class="btn" style="height:36px;background:transparent;color:#B8C7DE;border-color:#3A4A66">重新整理</button></span></div>
