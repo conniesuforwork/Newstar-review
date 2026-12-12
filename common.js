@@ -4,7 +4,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
 
 // 版本號：每次更新都會改，後台右上角會顯示
-const APP_VERSION = '2026-12-12';
+const APP_VERSION = '2026-12-12.3';
 
 /* ---------------- API ---------------- */
 async function api(action, data = {}, { retries = 2, timeout = 30000, noReload = false } = {}) {
@@ -91,8 +91,9 @@ function behaviorItems(tpl) { return (tpl?.items || []).filter(i => i.type === '
 function otherItems(tpl) { return (tpl?.items || []).filter(i => i.type !== '行為'); }
 
 // 業績達成率 → 1~10 分：<75% 5 分、75% 6、80% 7、85% 8、90% 9、95% 以上 10
-// 美容師另用一套：<60% 4、60% 5、65% 6、70% 6.5、75% 7、80% 8、85% 9、90% 以上 10
+// 美容師、美容主管另用一套：<60% 4、60% 5、65% 6、70% 6.5、75% 7、80% 8、85% 9、90% 以上 10
 const TIERS_BY_TPL = { '美容師': [[90, 10], [85, 9], [80, 8], [75, 7], [70, 6.5], [65, 6], [60, 5], [-Infinity, 4]] };
+TIERS_BY_TPL['美容主管'] = TIERS_BY_TPL['美容師']; // 美容主管與美容師同一套級距
 function tierFromPct(p, tplName) {
   p = Number(p);
   if (!isFinite(p)) return null;
