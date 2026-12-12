@@ -1,7 +1,7 @@
 /* 欣莘考核系統 — 前台共用程式（主管頁 index.html 與後台 admin.html 共用） */
 
 // ★ 部署 Apps Script 後，把網址貼在這裡
-const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
+const API_URL = 'https://script.google.com/macros/s/請貼上你的部署ID/exec';
 
 /* ---------------- API ---------------- */
 async function api(action, data = {}, { retries = 2, timeout = 30000, noReload = false } = {}) {
@@ -87,15 +87,18 @@ const ADJ_ITEM_MAX = 5, ADJ_CAP = 5;
 function behaviorItems(tpl) { return (tpl?.items || []).filter(i => i.type === '行為'); }
 function otherItems(tpl) { return (tpl?.items || []).filter(i => i.type !== '行為'); }
 
-// 業績達成率 → 1~10 分：<70% 5 分、75% 6、80% 7、85% 8、90% 9、95% 以上 10
-function tierFromPct(p) {
+// 業績達成率 → 1~10 分：<75% 5 分、75% 6、80% 7、85% 8、90% 9、95% 以上 10
+// 美容師另用一套：<60% 4、60% 5、65% 6、70% 6.5、75% 7、80% 8、85% 9、90% 以上 10
+const TIERS_BY_TPL = { '美容師': [[90, 10], [85, 9], [80, 8], [75, 7], [70, 6.5], [65, 6], [60, 5], [-Infinity, 4]] };
+function tierFromPct(p, tplName) {
   p = Number(p);
   if (!isFinite(p)) return null;
+  const T = TIERS_BY_TPL[tplName]; if (T) return T.find(x => p >= x[0])[1];
   if (p >= 95) return 10; if (p >= 90) return 9; if (p >= 85) return 8; if (p >= 80) return 7; if (p >= 75) return 6; return 5;
 }
-function otherPoints(item, input) {
+function otherPoints(item, input, tplName) {
   if (input === '' || input == null) return null;
-  if (item.conv === '達成率') { const t = tierFromPct(input); return t == null ? null : round1(t / 10 * item.w); }
+  if (item.conv === '達成率') { const t = tierFromPct(input, tplName); return t == null ? null : round1(t / 10 * item.w); }
   const n = Number(input); if (!isFinite(n)) return null;
   return round1(Math.max(0, Math.min(item.w, n)));
 }
@@ -136,7 +139,7 @@ function computeEmployee(emp, tpl, r1, r2, kpi) {
   const scale = it => (naW && it.type === 'KPI' && kW) ? (kW + naW) / kW : 1;
   oi.forEach(it => {
     if (isNA(it)) { out.others.push({ name: it.name, w: it.w, input: 'NA', pts: 0, na: true }); return; }
-    let pts = otherPoints(it, kpi ? kpi[it.name] : null); if (pts != null) pts = round1(pts * scale(it));
+    let pts = otherPoints(it, kpi ? kpi[it.name] : null, tpl.name); if (pts != null) pts = round1(pts * scale(it));
     out.others.push({ name: it.name, w: it.w, input: kpi ? kpi[it.name] : null, pts });
     if (pts == null) otherOk = false; else otherSum += pts;
   });
