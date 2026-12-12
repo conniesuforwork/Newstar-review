@@ -302,7 +302,8 @@ function clinicMetric(name, year) {
 }
 /* -- ⑤ 營業報表（產品業績、現金佔比、新客回購率） -- */
 function salesCons(c) { c = String(c || '').trim().replace(/^\*/, ''); const m = /\(([^)]+)\)/.exec(c); const full = m ? m[1].trim() : ''; const nick = c.split('(')[0].trim();
-  const all = A.data.allEmployees; return (full && all.find(e => e.name.trim() === full)) || (nick && all.find(e => e.nick && e.nick.toLowerCase() === nick.toLowerCase())) || (nick && all.find(e => e.name.trim() === nick)) || null; }
+  const sp = x => String(x || '').replace(/\s/g, '').toLowerCase(), all = A.data.allEmployees;
+  return (full && all.find(e => sp(e.name) === sp(full))) || (nick && all.find(e => e.nick && sp(e.nick) === sp(nick))) || (nick && all.find(e => sp(e.name) === sp(nick))) || null; }
 function parseSales(wb, year, cut) {
   const rows = [], end = Date.UTC(+year, cut, 0) / 864e5, dayOf = d => d instanceof Date ? Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) : (typeof d === 'number' ? Math.floor(d) - 25569 : null);
   const num = v => Number(String(v ?? '').replace(/,/g, '')) || 0;
@@ -420,8 +421,9 @@ function tabKpi() {
 
 /* -- ① 月業績報表上傳 -- */
 function matchEmp(name) {
-  const n = String(name || '').trim().toLowerCase(); if (!n) return null;
-  return A.data.allEmployees.find(e => e.nick && e.nick.toLowerCase() === n) || A.data.allEmployees.find(e => e.name === name) || null;
+  const sp = x => String(x || '').replace(/\s/g, '').toLowerCase(), n = sp(name); if (!n) return null;
+  const all = A.data.allEmployees, act = all.filter(e => e.status !== '離職'), f = L => L.find(e => e.nick && sp(e.nick) === n) || L.find(e => sp(e.name) === n);
+  return f(act) || f(all) || null; /* 忽略空格與大小寫，優先對在職的人 */
 }
 function parseReport(wb, fileName) {
   const out = [];
@@ -540,7 +542,7 @@ function kpiPersons() {
         else { v = cur[it.name]; txt = it.conv === '達成率' ? '手動：輸入達成率 %' : '手動：輸入得分'; inp = `<input class="input" style="height:34px;width:80px" inputmode="decimal" data-item="${esc(it.name)}" value="${esc(v ?? '')}">`; }
         const isPts = CS_POINTS.includes(it.source);
         const na = it.source && sourceValue(e, it, y).na;
-        const pts = na ? '不計' : it.source ? (v == null ? null : isPts ? v : round1(tierFromPct(v) / 10 * it.w)) : otherPoints(it, v);
+        const pts = na ? '不計' : it.source ? (v == null ? null : isPts ? v : round1(tierFromPct(v, e.template) / 10 * it.w)) : otherPoints(it, v, e.template);
         return `<tr><td>${esc(it.name)}</td><td>${it.w}</td><td class="muted" style="font-size:12px">${esc(SRC[it.source] || '')}<br>${esc(txt)}</td><td class="num">${inp || (v == null ? '—' : isPts ? '—' : v + '%')}</td><td class="num g">${pts ?? '—'}</td></tr>`; }).join('')}</table></div>`; }).join('')}`;
   $('#kb').querySelectorAll('input').forEach(i => i.oninput = () => { i.closest('[data-k]').dataset.dirty = '1'; });
   $('#recalc').onclick = async ev => {
