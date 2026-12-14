@@ -4,7 +4,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbypFZWVVe5yVYox4S-DP9jsCYlCeZbWSn9JqixLACbZqHqtHt1QFRBlVCem9CSWvh9r/exec';
 
 // 版本號：每次更新都會改，後台右上角會顯示
-const APP_VERSION = '2026-12-12.3';
+const APP_VERSION = '2026-12-12.6';
 
 /* ---------------- API ---------------- */
 async function api(action, data = {}, { retries = 2, timeout = 30000, noReload = false } = {}) {
