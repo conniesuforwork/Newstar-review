@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2026-12-12.6">
+<link rel="stylesheet" href="style.css?v=2026-12-15">
 <style>
 .tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
 .tabs button{border:0;background:none;padding:14px 14px;font-weight:500;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
@@ -37,9 +37,9 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
 <div id="app"></div>
 <div id="printArea"></div>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="common.js?v=2026-12-12.6"></script>
+<script src="common.js?v=2026-12-15"></script>
 <script>
-const PAGE_VERSION = '2026-12-12.6';
+const PAGE_VERSION = '2026-12-15';
 function verTag() { const c = typeof APP_VERSION === 'undefined' ? '舊版' : APP_VERSION; return c === PAGE_VERSION ? `版本 ${PAGE_VERSION}` : `<span style="color:#ffb4a8">版本不一致：admin.html ${PAGE_VERSION}／common.js ${c}，請重新上傳</span>`; }
 const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
 const app = document.getElementById('app');
@@ -308,21 +308,25 @@ function beautyList(year) {
   return Object.entries(S.names).map(([k, v]) => { const e = v.emp ? A.data.allEmployees.find(x => x.id === v.emp) : null;
     return { key: k, ...v, e, on: k in sel ? !!sel[k] : !!(e && BEAUTY_TPL.includes(e.template)) }; }).sort((a, b) => (b.on - a.on) || (b.paid - a.paid));
 }
-const sum12 = o => { let s = 0; for (let i = 1; i <= 12; i++) s += Number((o || {})[i]) || 0; return s * 1e4; };
+const sumTo = (o, cut) => { let s = 0; for (let i = 1; i <= (cut || 12); i++) s += Number((o || {})[i]) || 0; return s * 1e4; }; // 目標只加到有資料的月份
 function metricsFor(e, year) {
   const ms = monthsOf(year), t = tgOf(year), te = t.emp[e.id] || {};
   const m = { perf: 0, newAmt: 0, newCnt: 0, deal: 0, months: 0, nT: 0, oT: 0 };
   ms.forEach(ym => { let hit = false; Object.values(A.months[ym].clinics || {}).forEach(c => (c.rows || []).forEach(r => { if (r.empId === e.id) { m.perf += r.perf; m.newAmt += r.newAmt; m.newCnt += r.newCnt; m.deal += r.deal; hit = true; } })); if (hit) m.months++; });
-  for (let i = 1; i <= 12; i++) { const x = (te.m || {})[i] || {}; m.nT += (Number(x.n) || 0) * 1e4; m.oT += (Number(x.o) || 0) * 1e4; }
-  m.old = m.perf - m.newAmt; m.rate = m.newCnt ? m.deal / m.newCnt * 100 : null;
+  const S = (A.cs || {})['S' + year], useS = !!(S && S.v2), cut = useS ? S.cut : 12;
+  for (let i = 1; i <= cut; i++) { const x = (te.m || {})[i] || {}; m.nT += (Number(x.n) || 0) * 1e4; m.oT += (Number(x.o) || 0) * 1e4; }
+  m.old = m.perf - m.newAmt;
+  if (useS) { const sd = S.people[e.id] || {}; m.perf = sd.paid || 0; m.newAmt = sd.nw || 0; m.old = sd.old || 0; m.src = `營業報表 1～${cut} 月`; m.cut = cut; } else m.src = '月業績報表';
+  m.rate = m.newCnt ? m.deal / m.newCnt * 100 : null;
   m.closeT = Number(te.close) || null; m.repT = Number(te.rep) || null; m.cashT = Number(te.cash) || null;
   const man = (A.kpi[e.id] || {})._m || {}; m.rep = man.repurchase ?? null; m.cash = man.cash ?? null;
   return m;
 }
 function clinicMetric(name, year) {
-  let total = 0, T = 0; monthsOf(year).forEach(ym => { const c = (A.months[ym].clinics || {})[name]; if (c) total += c.total || 0; });
-  const tc = tgOf(year).clinic[name] || {}; for (let i = 1; i <= 12; i++) T += (Number(tc[i]) || 0) * 1e4;
-  return { total, T };
+  const S = (A.cs || {})['S' + year], useS = !!(S && S.v2), cut = useS ? S.cut : 12; let total = 0, T = 0;
+  if (useS) total = ((S.clinicK || {})[name] || {}).paid || 0; else monthsOf(year).forEach(ym => { const c = (A.months[ym].clinics || {})[name]; if (c) total += c.total || 0; });
+  const tc = tgOf(year).clinic[name] || {}; for (let i = 1; i <= cut; i++) T += (Number(tc[i]) || 0) * 1e4;
+  return { total, T, src: useS ? `營業報表 1～${cut} 月` : '月業績報表' };
 }
 /* -- ⑤ 營業報表（產品業績、現金佔比、新客回購率） -- */
 function salesCons(c) { c = String(c || '').trim().replace(/^\*/, ''); const m = /\(([^)]+)\)/.exec(c); const full = m ? m[1].trim() : ''; const nick = c.split('(')[0].trim();
@@ -352,7 +356,7 @@ function calcSales(rows, end) {
     const e = salesCons(r.cons), key = r.cons.replace(/^\*/, '').trim();
     if (key) { const n = (names[key] = names[key] || { paid: 0, cash: 0, sale: 0, emp: e ? e.id : '' }); if (!slim) { n.paid += r.paid; if (cash) n.cash += r.paid; } if (r.big === '銷售') n.sale += r.paid; }
     if (!e) { if (r.cons) unmatched[r.cons] = (unmatched[r.cons] || 0) + 1; return; }
-    const p = P(e.id); p.name = e.name; p.paid += r.paid; if (cash) p.cash += r.paid; if (!slim) p.perfB += r.paid; if (r.big === '銷售') p.prod[r.month] = (p.prod[r.month] || 0) + r.paid; });
+    const p = P(e.id); p.name = e.name; p.paid += r.paid; if (cash) p.cash += r.paid; if (!slim) p.perfB += r.paid; if (r.nw === '新客') p.nw = (p.nw || 0) + r.paid; if (r.nw === '舊客') p.old = (p.old || 0) + r.paid; if (r.big === '銷售') p.prod[r.month] = (p.prod[r.month] || 0) + r.paid; });
   const by = {}; rows.forEach(r => { if (r.nw !== '員工') (by[r.name] = by[r.name] || []).push(r); });
   Object.values(by).forEach(rs => {
     rs.sort((a, b) => a.day - b.day); const nr = rs.find(x => x.nw === '新客'); if (!nr) return; const d0 = nr.day;
@@ -368,7 +372,7 @@ function calcSales(rows, end) {
   });
   Object.values(people).forEach(p => delete p.coh);
   Object.entries(refundOf(rows)).forEach(([c, o]) => { if (clinicK[c]) { clinicK[c].refund = o.amt; clinicK[c].refundN = o.n; } });
-  return { people, store, unmatched, names, clinicK };
+  return { v2: 1, people, store, unmatched, names, clinicK };
 }
 function kpiSales() {
   const y = KY(), S = A.cs['S' + y], defCut = new Date().getFullYear() === +y ? Math.max(1, new Date().getMonth()) : 12;
@@ -402,9 +406,9 @@ function sourceValue(e, it, year) {
   if (CS_SRC.includes(it.source)) return csValue(e, it, year);
   const m = metricsFor(e, year);
   switch (it.source) {
-    case 'total': return { v: pctOf(m.perf, m.nT + m.oT), txt: `${fmtW(m.perf)} ÷ ${fmtW(m.nT + m.oT)}` };
-    case 'new': return { v: pctOf(m.newAmt, m.nT), txt: `${fmtW(m.newAmt)} ÷ ${fmtW(m.nT)}` };
-    case 'old': return { v: pctOf(m.old, m.oT), txt: `${fmtW(m.old)} ÷ ${fmtW(m.oT)}` };
+    case 'total': return { v: pctOf(m.perf, m.nT + m.oT), txt: `${m.src}：${fmtW(m.perf)} ÷ 目標 ${fmtW(m.nT + m.oT)}` };
+    case 'new': return { v: pctOf(m.newAmt, m.nT), txt: `${m.src}：新客 ${fmtW(m.newAmt)} ÷ 目標 ${fmtW(m.nT)}` };
+    case 'old': return { v: pctOf(m.old, m.oT), txt: `${m.src}：舊客 ${fmtW(m.old)} ÷ 目標 ${fmtW(m.oT)}` };
     case 'closeRate': return { v: m.rate == null ? null : pctOf(m.rate, m.closeT), txt: `成交率 ${m.rate == null ? '—' : m.rate.toFixed(1) + '%'}（${m.deal}/${m.newCnt}）÷ 目標 ${m.closeT ?? '—'}%` };
     case 'repurchase': {
       const sd = salesOf(e, year), W = repDaysOf(e, year);
@@ -427,12 +431,12 @@ function sourceValue(e, it, year) {
     case 'perfB': {
       const sd = salesOf(e, year), S = A.cs['S' + year];
       if (!S) return { v: null, txt: '尚未上傳營業報表' }; if (sd && sd.perfB === undefined) return { v: null, txt: '請到 ⑤ 重新上傳營業報表（新版才會扣除減重）' };
-      const pf = (sd || {}).perfB || 0; return { v: pctOf(pf, m.nT + m.oT), txt: `1～${S.cut} 月業績（不含減重）${fmtW(pf)} ÷ 全年目標 ${fmtW(m.nT + m.oT)}` };
+      const pf = (sd || {}).perfB || 0; return { v: pctOf(pf, m.nT + m.oT), txt: `營業報表 1～${S.cut} 月：業績（不含減重）${fmtW(pf)} ÷ 目標 ${fmtW(m.nT + m.oT)}` };
     }
     case 'beautyDept': case 'beautyCash': case 'beautyProd': {
       const S = A.cs['S' + year], L = beautyList(year), b = tgOf(year).beauty; if (!S) return { v: null, txt: '尚未上傳營業報表' }; if (!L) return { v: null, txt: '請到 ⑤ 重新上傳營業報表（新版才有美容部名單）' };
       const on = L.filter(x => x.on), P = on.reduce((a, x) => a + x.paid, 0), C = on.reduce((a, x) => a + x.cash, 0), SA = on.reduce((a, x) => a + x.sale, 0), who = `（${on.length} 人）`;
-      if (it.source === 'beautyDept') { const T = sum12(b.m); return { v: pctOf(P, T), txt: `美容部 1～${S.cut} 月業績（不含減重）${fmtW(P)}${who} ÷ 全年目標 ${T ? fmtW(T) : '—（請到 ② 填美容部目標）'}` }; }
+      if (it.source === 'beautyDept') { const T = sumTo(b.m, S.cut); return { v: pctOf(P, T), txt: `美容部 1～${S.cut} 月業績（不含減重）${fmtW(P)}${who} ÷ 1～${S.cut} 月目標 ${T ? fmtW(T) : '—（請到 ② 填美容部目標）'}` }; }
       if (it.source === 'beautyCash') { const r = P ? Math.round(C / P * 1000) / 10 : null, T = Number(b.cash) || null; return { v: pctOf(r, T), txt: `美容部現金佔比 ${r ?? '—'}%（${fmtW(C)} ÷ ${fmtW(P)}）÷ 目標 ${T ?? '—'}%` }; }
       const T = b.prod ? b.prod * 1e4 * S.cut / 12 : on.filter(x => x.e && x.e.template === '美容師').reduce((a, x) => a + prodTarget(x.e, year, S.cut), 0);
       return { v: pctOf(SA, T), txt: `美容部 1～${S.cut} 月產品 ${SA.toLocaleString()} 元 ÷ 目標 ${Math.round(T).toLocaleString()} 元${b.prod ? `（全年 ${b.prod} 萬 × ${S.cut}/12）` : '（各美容師產品目標加總）'}` };
@@ -441,17 +445,17 @@ function sourceValue(e, it, year) {
       const S = A.cs['S' + year], cl = e.clinic; if (!S) return { v: null, txt: '尚未上傳營業報表' }; if (!S.clinicK) return { v: null, txt: '請到 ⑤ 重新上傳營業報表（新版才有院區資料）' };
       const k = S.clinicK[cl], tk = tgOf(year).clinicK[cl] || {}; if (!k) return { v: null, txt: `營業報表裡沒有「${cl}」院區` };
       if (it.source === 'refund') { const adj = Number(tk.refAdj) || 0, RF = Math.max(0, k.refund + adj), adjT = adj ? `（含手動調整 ${adj > 0 ? '+' : ''}${adj.toLocaleString()} 元${tk.refNote ? '：' + tk.refNote : ''}）` : '';
-        const L = Number(tk.refund) * 1e4; if (!L) return { v: null, txt: `${cl}直接退費 ${fmtW(RF)}${adjT}；請到 ② 填退費上限` };
+        const L = Number(tk.refund) * 1e4 * S.cut / 12; if (!L) return { v: null, txt: `${cl}直接退費 ${fmtW(RF)}${adjT}；請到 ② 填退費上限` };
         const over = RF / L - 1, pts = over <= 0 ? it.w : Math.max(0, round1(it.w - Math.ceil(over * 10 - 1e-9) * it.w / 5));
-        return { v: pts, txt: `${cl}直接退費 ${fmtW(RF)}（報表 ${k.refundN} 筆）${adjT} ÷ 上限 ${fmtW(L)}${over > 0 ? `，超過 ${Math.round(over * 100)}%` : '，未超過'}` }; }
-      const nT = sum12(tk.n), oT = sum12(tk.o), cT = Number(tk.cash) || 0, cr = k.paid ? Math.round(k.cash / k.paid * 1000) / 10 : null;
+        return { v: pts, txt: `${cl}直接退費 ${fmtW(RF)}（報表 ${k.refundN} 筆）${adjT} ÷ 上限 ${fmtW(L)}${S.cut < 12 ? `（全年 ${tk.refund} 萬 × ${S.cut}/12）` : ''}${over > 0 ? `，超過 ${Math.round(over * 100)}%` : '，未超過'}` }; }
+      const nT = sumTo(tk.n, S.cut), oT = sumTo(tk.o, S.cut), cT = Number(tk.cash) || 0, cr = k.paid ? Math.round(k.cash / k.paid * 1000) / 10 : null;
       if (!nT || !oT || !cT) return { v: null, txt: `新客 ${fmtW(k.nw)}・舊客 ${fmtW(k.old)}・現金 ${cr ?? '—'}%；請到 ② 填${cl}的新客、舊客目標與現金佔比目標` };
       const parts = [['新客', pctOf(k.nw, nT)], ['舊客', pctOf(k.old, oT)], ['現金', pctOf(cr, cT)]].map(([lb, p]) => [lb, p, round1(tierFromPct(p, e.template) / 10 * it.w / 3)]);
       return { v: round1(parts.reduce((a, x) => a + x[2], 0)), txt: parts.map(([lb, p, s]) => `${lb} ${p}%→${s}`).join('、') + `（新客 ${fmtW(k.nw)}／${fmtW(nT)}、舊客 ${fmtW(k.old)}／${fmtW(oT)}、現金 ${cr}%／${cT}%）` };
     }
     default: {
       const cl = it.source.startsWith('clinic:') ? it.source.slice(7) : e.clinic;
-      const c = clinicMetric(cl, year); return { v: pctOf(c.total, c.T), txt: `${cl}院區 ${fmtW(c.total)} ÷ ${fmtW(c.T)}` };
+      const c = clinicMetric(cl, year); return { v: pctOf(c.total, c.T), txt: `${c.src}：${cl}院區 ${fmtW(c.total)} ÷ 目標 ${fmtW(c.T)}` };
     }
   }
 }
@@ -510,7 +514,7 @@ function parseReport(wb, fileName) {
 }
 function kpiUpload() {
   const y = KY(), ms = monthsOf(y);
-  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳每月的「業績報表」Excel（可一次選多個檔）。系統會自動找出「長安／板橋 X月份 業績報表」表格，用<b>綽號或姓名</b>對到員工。舊客業績＝個人業績－新客成交總額。資料加密後才儲存。</div>
+  $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳每月的「業績報表」Excel（可一次選多個檔）。系統會自動找出「長安／板橋 X月份 業績報表」表格，用<b>綽號或姓名</b>對到員工。資料加密後才儲存。<br><b>現在個人與院區的業績（新客／舊客／總業績）一律以「⑤ 營業報表」為準</b>，這裡只用來算<b>新客成交率</b>（新客數、成交數）。</div>
     <div class="card"><input type="file" id="xf" accept=".xlsx,.xls" multiple> <div id="pv" style="margin-top:12px"></div></div>
     <div class="card"><b>${y} 年已上傳</b>${ms.length ? `<table class="t" style="margin-top:8px"><tr><th>月份</th><th>院區</th><th>人數</th><th>未對應</th><th>上傳時間</th><th></th></tr>
       ${ms.map(ym => { const d = A.months[ym], meta = A.data.months.find(x => x.ym === ym) || {}; const cs = Object.entries(d.clinics || {});
