@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2026-12-16">
+<link rel="stylesheet" href="style.css?v=2026-12-16.2">
 <style>
 .tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
 .tabs button{border:0;background:none;padding:14px 14px;font-weight:500;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
@@ -37,9 +37,9 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
 <div id="app"></div>
 <div id="printArea"></div>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="common.js?v=2026-12-16"></script>
+<script src="common.js?v=2026-12-16.2"></script>
 <script>
-const PAGE_VERSION = '2026-12-16';
+const PAGE_VERSION = '2026-12-16.2';
 function verTag() { const c = typeof APP_VERSION === 'undefined' ? '舊版' : APP_VERSION; return c === PAGE_VERSION ? `版本 ${PAGE_VERSION}` : `<span style="color:#ffb4a8">版本不一致：admin.html ${PAGE_VERSION}／common.js ${c}，請重新上傳</span>`; }
 const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
 const app = document.getElementById('app');
@@ -298,8 +298,35 @@ function refundOf(rows) {
   Object.values(g).forEach(rs => { const el = rs.filter(r => r.paid < 0 && !isConv(r) && !xNote(r)); if (!el.length) return;
     const N = el.reduce((a, r) => a - r.paid, 0), XN = rs.filter(r => r.paid < 0 && !isConv(r) && xNote(r)).reduce((a, r) => a - r.paid, 0);
     const P = Math.max(0, rs.filter(r => r.paid > 0 && !isConv(r)).reduce((a, r) => a + r.paid, 0) - XN), R = Math.max(0, N - P); /* 同日轉買先抵掉已註明轉療程的那筆 */
-    if (R > 0) { const o = (out[rs[0].clinic] = out[rs[0].clinic] || { amt: 0, n: 0 }); o.amt += R; o.n += el.length; } });
+    if (R > 0) { const o = (out[rs[0].clinic] = out[rs[0].clinic] || { amt: 0, n: 0, g: {} }); o.amt += R; o.n += el.length; o.g[nmz(rs[0].name) + '|' + rs[0].day] = R; } });
   return out;
+}
+const nmz = s => String(s ?? '').replace(/\s/g, '').replace(/\(.*?\)|（.*?）/g, '');
+// 財務「收款明細」：只取負數付款（姓名、付款日、金額、備註＋治療計畫）
+function parseFin(wb, year, end) {
+  const out = [], dayOf = d => d instanceof Date ? Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) : (typeof d === 'number' ? Math.floor(d) - 25569 : null);
+  wb.SheetNames.forEach(sn => { const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
+    let h = -1; for (let r = 0; r < Math.min(10, g.length); r++) { const t = (g[r] || []).map(x => String(x ?? '').trim()); if (t.includes('付款金額') && t.includes('付款日') && t.includes('姓名')) { h = r; break; } }
+    if (h < 0) return; const hd = g[h].map(x => String(x ?? '').trim()), ix = k => hd.indexOf(k), c = { no: ix('治療單號'), name: ix('姓名'), plan: ix('治療計畫'), d: ix('付款日'), amt: ix('付款金額'), note: ix('備註') };
+    let cur = { name: '', plan: '' };
+    for (let r = h + 1; r < g.length; r++) { const x = g[r] || []; if (x[c.name]) cur = { name: nmz(x[c.name]), plan: String(x[c.plan] ?? '') };
+      const day = dayOf(x[c.d]), amt = Number(String(x[c.amt] ?? '').replace(/,/g, '')) || 0;
+      if (day == null || amt >= 0 || !cur.name || day > end || new Date(day * 864e5).getUTCFullYear() !== +year) continue;
+      out.push({ name: cur.name, day, amt, text: (String(x[c.note] ?? '') + ' ' + cur.plan).trim() }); } });
+  return out;
+}
+// 用財務收款明細修正退費：營業報表算成退費、但財務寫轉讓／轉療程的扣掉；財務有退費、營業報表沒記的補上
+function finAdjust(rows, fins, refund) {
+  const XF = /轉|換|給|改為|改成|多匯|多付|多刷|溢/, REF = /退(費|款|現|錢|回|\d|[一二三四五六七八九十兩半])|全額退/, adj = [];
+  fins.forEach(F => { const cnt = {}; F.rows.forEach(f => rows.forEach(r => { if (r.name && nmz(r.name) === f.name) cnt[r.clinic] = (cnt[r.clinic] || 0) + 1; }));
+    const cl = F.clinic || Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0]; F.clinic = cl; if (!cl) return;
+    const fg = {}; F.rows.forEach(f => { const k = f.name + '|' + f.day, o = (fg[k] = fg[k] || { name: f.name, day: f.day, amt: 0, text: '' }); o.amt += f.amt; o.text += ' ' + f.text; });
+    const neg = new Set(rows.filter(r => r.clinic === cl && r.paid < 0).map(r => nmz(r.name) + '|' + r.day)), G = (refund[cl] || {}).g || {};
+    Object.entries(G).forEach(([k, R]) => { const f = fg[k]; if (f && !/退/.test(f.text) && XF.test(f.text)) adj.push({ clinic: cl, name: f.name, day: f.day, amt: -R, why: '財務註明轉讓／轉療程，不算退費', text: f.text.trim().slice(0, 80) }); });
+    Object.values(fg).forEach(f => { const k = f.name + '|' + f.day; if (neg.has(k) || XF.test(f.text)) return;
+      if (REF.test(f.text) || /取消/.test(f.text)) adj.push({ clinic: cl, name: f.name, day: f.day, amt: -f.amt, why: '財務有退費、營業報表沒記', text: f.text.trim().slice(0, 80) }); });
+  });
+  return adj;
 }
 const BEAUTY_TPL = ['美容師', '美容主管'];
 // 美容部名單：營業報表裡每個經手人，有勾的才算；沒勾過的人，模板是美容師／美容主管的預設勾選
@@ -348,7 +375,7 @@ function parseSales(wb, year, cut) {
   });
   return { rows, end };
 }
-function calcSales(rows, end) {
+function calcSales(rows, end, fins) {
   const people = {}, store = {}, unmatched = {}, names = {}, clinicK = {}, P = id => (people[id] = people[id] || { prod: {}, paid: 0, cash: 0, perfB: 0, rep: {}, coh: [] });
   rows.forEach(r => { const cash = /現金/.test(r.pay), slim = isSlim(r);
     const k = (clinicK[r.clinic] = clinicK[r.clinic] || { paid: 0, cash: 0, nw: 0, old: 0, refund: 0, refundN: 0 });
@@ -371,35 +398,50 @@ function calcSales(rows, end) {
       [30, 90, 180].forEach(W => { if (d0 > end - W) return; const a = (t[W] = t[W] || [0, 0]); a[0]++; if (gap != null && gap <= W) a[1]++; }); });
   });
   Object.values(people).forEach(p => delete p.coh);
-  Object.entries(refundOf(rows)).forEach(([c, o]) => { if (clinicK[c]) { clinicK[c].refund = o.amt; clinicK[c].refundN = o.n; } });
-  return { v2: 1, people, store, unmatched, names, clinicK };
+  const RO = refundOf(rows); Object.entries(RO).forEach(([c, o]) => { if (clinicK[c]) { clinicK[c].refund = o.amt; clinicK[c].refundN = o.n; } });
+  const finAdj = fins && fins.length ? finAdjust(rows, fins, RO) : [];
+  finAdj.forEach(a => { const k = clinicK[a.clinic]; if (k) { k.refund += a.amt; k.refundN += a.amt > 0 ? 1 : -1; k.finN = (k.finN || 0) + 1; } });
+  return { v2: 1, people, store, unmatched, names, clinicK, finAdj, finFiles: (fins || []).map(F => `${F.file}（${F.clinic || '未判斷院區'}）`) };
 }
 function kpiSales() {
   const y = KY(), S = A.cs['S' + y], defCut = new Date().getFullYear() === +y ? Math.max(1, new Date().getMonth()) : 12;
   const pct = a => a && a[0] ? `${(a[1] / a[0] * 100).toFixed(1)}%（${a[1]}/${a[0]}）` : '—';
   const show = d => { const emps = A.data.allEmployees.filter(e => d.people[e.id]);
-    const ck = Object.entries(d.clinicK || {}).filter(([c]) => c !== '忠孝').map(([c, k]) => `<div class="stat"><span>${esc(c)} 新客／舊客業績</span><b>${fmtW(k.nw)}／${fmtW(k.old)}</b></div><div class="stat"><span>${esc(c)} 現金佔比</span><b>${k.paid ? (k.cash / k.paid * 100).toFixed(1) + '%' : '—'}</b></div><div class="stat"><span>${esc(c)} 直接退費</span><b>${fmtW(k.refund)}（${k.refundN} 筆）</b></div>`).join('');
+    const ck = Object.entries(d.clinicK || {}).filter(([c]) => c !== '忠孝').map(([c, k]) => `<div class="stat"><span>${esc(c)} 新客／舊客業績</span><b>${fmtW(k.nw)}／${fmtW(k.old)}</b></div><div class="stat"><span>${esc(c)} 現金佔比</span><b>${k.paid ? (k.cash / k.paid * 100).toFixed(1) + '%' : '—'}</b></div><div class="stat"><span>${esc(c)} 直接退費${k.finN ? '（已與財務核對）' : ''}</span><b>${fmtW(k.refund)}（${k.refundN} 筆）</b></div>`).join('');
     return `${ck ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">${ck}</div>` : ''}<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">${Object.entries(d.store).map(([c, v]) => `<div class="stat"><span>${esc(c)} 新客 90 天回購</span><b>${pct(v.rep[90])}</b></div><div class="stat"><span>${esc(c)} 180 天</span><b>${pct(v.rep[180])}</b></div>`).join('')}</div>
     <div class="tbl"><table class="t"><tr><th>姓名</th><th>模板</th><th class="num">產品業績（銷售類）</th><th class="num">現金佔比</th><th class="num">新客回購 90 天</th><th class="num">180 天</th></tr>
     ${emps.map(e => { const p = d.people[e.id], prod = Object.values(p.prod).reduce((s, v) => s + v, 0);
       return `<tr><td><b>${esc(e.name)}</b> <span class="muted">${esc(e.nick)}</span></td><td>${esc(e.template)}</td><td class="num">${prod.toLocaleString()}</td><td class="num">${p.paid ? (p.cash / p.paid * 100).toFixed(1) + '%' : '—'}</td><td class="num">${pct(p.rep[90])}</td><td class="num">${pct(p.rep[180])}</td></tr>`; }).join('')}</table></div>
+    ${(d.finAdj || []).length ? `<div style="margin:10px 0"><b style="font-size:14px">財務核對調整退費（${d.finAdj.length} 筆）</b><div class="tbl"><table class="t"><tr><th>院區</th><th>日期</th><th>客人</th><th class="num">調整</th><th>原因</th><th>財務說明</th></tr>${d.finAdj.map(a => `<tr><td>${esc(a.clinic)}</td><td>${new Date(a.day * 864e5).toISOString().slice(0, 10)}</td><td>${esc(a.name)}</td><td class="num">${a.amt > 0 ? '+' : ''}${Math.round(a.amt).toLocaleString()}</td><td>${esc(a.why)}</td><td class="muted" style="font-size:12px">${esc(a.text)}</td></tr>`).join('')}</table></div></div>` : (d.finFiles || []).length ? '<p class="muted" style="font-size:12px">財務收款明細已核對，沒有需要調整的退費。</p>' : ''}
     ${Object.keys(d.unmatched || {}).length ? `<p class="muted" style="font-size:12px">未對應到員工（已離職或名稱不同，不影響計算）：${esc(Object.keys(d.unmatched).join('、'))}</p>` : ''}`; };
   $('#kb').innerHTML = `<div class="card" style="background:var(--tint);color:var(--navy);font-size:13px;line-height:1.8">上傳「各分店營業報表」Excel（工作表名稱像「11月(長安)」）。系統會自動算出每個人的<b>產品業績</b>（項目(大)＝銷售）、<b>美容業績</b>（不含減重）、院區<b>新舊客業績、退費</b>（不含課程金額轉換）、<b>現金佔比</b>、<b>新客回購率</b>（首次接待的新客，之後在 30／90／180 天內有「舊客」消費；不含尾款、手續費、麻醉與針頭），結果加密儲存。每次上傳會取代同年度的舊資料。</div>
     <div class="card"><label class="muted">計算到 <select id="scut">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === (S?.cut || defCut) ? 'selected' : ''}>${i + 1} 月底</option>`).join('')}</select></label>
-      <input type="file" id="sf" accept=".xlsx,.xls" style="margin-left:8px"><div id="spv" style="margin-top:12px"></div></div>
+      <input type="file" id="sf" accept=".xlsx,.xls" style="margin-left:8px">
+      <div style="margin-top:10px"><label class="muted">財務收款明細（選填，可多選；每院一份，系統自動判斷院區）<input type="file" id="ff" accept=".xlsx,.xls" multiple style="margin-left:8px"></label> <span class="muted" id="ffs" style="font-size:12px"></span></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">有放財務收款明細的話，系統會自動核對退費：營業報表算成退費、但財務寫轉讓／轉療程的扣掉；財務有退費、營業報表沒記的補上。</div>
+      <div id="spv" style="margin-top:12px"></div></div>
     <div class="card"><b>${y} 年目前資料</b>${S ? `<div class="muted" style="font-size:13px">檔案：${esc(S.file || '')}・計算到 ${S.cut} 月底・上傳 ${esc(S.at || '')}</div>${show(S)}` : '<p class="muted">還沒有上傳</p>'}</div>`;
+  const SL = { sales: null, fins: [] };
+  const calc = () => { if (!SL.sales) return; const { rows, end, cut, f } = SL.sales;
+      SL.fins.forEach(F => { F.rows = parseFin(F.wb, y, end); });
+      const d = { ...calcSales(rows, end, SL.fins), cut, file: f.name, at: new Date().toLocaleString('zh-TW'), n: rows.length };
+      $('#spv').innerHTML = `<b>預覽：${rows.length.toLocaleString()} 筆，計算到 ${cut} 月底</b>${show(d)}<button class="btn primary" id="ssave" style="margin-top:10px">儲存 ${y} 年營業報表結果</button>`;
+      $('#ssave').onclick = async e2 => { setBusy(e2.target, true); const r = await api('saveSales', { year: y, file: f.name, payload: await encryptFor(A.data.publicKey, d) }); setBusy(e2.target, false);
+        if (!r.ok) return toast(r.error, 'bad'); A.cs['S' + y] = d; toast('已儲存，請到「④ 個人 KPI 與計算」按「重新計算並儲存全部」'); kpiSales(); };
+  };
   $('#sf').onchange = async ev => {
     const f = ev.target.files[0]; if (!f) return; if (typeof XLSX === 'undefined') return toast('Excel 讀取元件載入失敗，請重新整理', 'bad');
     $('#spv').innerHTML = '<p class="muted">讀取中，檔案較大請稍候…</p>';
     try {
       const cut = +$('#scut').value, wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
       const { rows, end } = parseSales(wb, y, cut); if (!rows.length) return $('#spv').innerHTML = '<p class="note bad">找不到營業資料（需要「X月(院區)」工作表，且有「付款日期」「顧客」「諮詢師」欄位）</p>';
-      const d = { ...calcSales(rows, end), cut, file: f.name, at: new Date().toLocaleString('zh-TW'), n: rows.length };
-      $('#spv').innerHTML = `<b>預覽：${rows.length.toLocaleString()} 筆，計算到 ${cut} 月底</b>${show(d)}<button class="btn primary" id="ssave" style="margin-top:10px">儲存 ${y} 年營業報表結果</button>`;
-      $('#ssave').onclick = async e2 => { setBusy(e2.target, true); const r = await api('saveSales', { year: y, file: f.name, payload: await encryptFor(A.data.publicKey, d) }); setBusy(e2.target, false);
-        if (!r.ok) return toast(r.error, 'bad'); A.cs['S' + y] = d; toast('已儲存，請到「④ 個人 KPI 與計算」按「重新計算並儲存全部」'); kpiSales(); };
+      SL.sales = { rows, end, cut, f }; calc();
     } catch (err) { $('#spv').innerHTML = `<p class="note bad">讀取失敗：${esc(err.message || err)}</p>`; }
   };
+  $('#ff').onchange = async ev => { const fs = [...ev.target.files]; if (!fs.length) return; $('#ffs').textContent = '讀取中…';
+    try { SL.fins = []; for (const f of fs) SL.fins.push({ file: f.name, wb: XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true }) });
+      $('#ffs').textContent = `已選 ${fs.length} 份${SL.sales ? '' : '，請再選營業報表'}`; calc();
+    } catch (err) { $('#ffs').textContent = '讀取失敗：' + (err.message || err); } };
 }
 const pctOf = (a, b) => (a == null || !b) ? null : Math.round(a / b * 1000) / 10;
 function sourceValue(e, it, year) {
@@ -448,7 +490,7 @@ function sourceValue(e, it, year) {
         const pctA = Number(tk.refPct) || 0, rate = k.paid ? RF / k.paid * 100 : 0, L = k.paid * pctA / 100;
         if (!pctA) return { v: null, txt: `${cl}直接退費 ${fmtW(RF)}${adjT}，佔營業額 ${rate.toFixed(2)}%；請到 ② 填退費容許比例` };
         const over = RF / L - 1, pts = over <= 0 ? it.w : Math.max(0, round1(it.w - Math.ceil(over * 10 - 1e-9) * it.w / 5));
-        return { v: pts, txt: `${cl} 1～${S.cut} 月直接退費 ${fmtW(RF)}（報表 ${k.refundN} 筆）${adjT} ÷ 營業額 ${fmtW(k.paid)} ＝ ${rate.toFixed(2)}%，容許 ${pctA}%（上限 ${fmtW(L)}）${over > 0 ? `，超過上限 ${Math.round(over * 100)}%` : '，未超過'}` }; }
+        return { v: pts, txt: `${cl} 1～${S.cut} 月直接退費 ${fmtW(RF)}（${k.refundN} 筆${k.finN ? `，含財務核對調整 ${k.finN} 筆` : ''}）${adjT} ÷ 營業額 ${fmtW(k.paid)} ＝ ${rate.toFixed(2)}%，容許 ${pctA}%（上限 ${fmtW(L)}）${over > 0 ? `，超過上限 ${Math.round(over * 100)}%` : '，未超過'}` }; }
       const nT = sumTo(tk.n, S.cut), oT = sumTo(tk.o, S.cut), cT = Number(tk.cash) || 0, cr = k.paid ? Math.round(k.cash / k.paid * 1000) / 10 : null;
       if (!nT || !oT || !cT) return { v: null, txt: `新客 ${fmtW(k.nw)}・舊客 ${fmtW(k.old)}・現金 ${cr ?? '—'}%；請到 ② 填${cl}的新客、舊客目標與現金佔比目標` };
       const parts = [['新客', pctOf(k.nw, nT)], ['舊客', pctOf(k.old, oT)], ['現金', pctOf(cr, cT)]].map(([lb, p]) => [lb, p, round1(tierFromPct(p, e.template) / 10 * it.w / 3)]);
