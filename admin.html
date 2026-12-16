@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2026-12-15">
+<link rel="stylesheet" href="style.css?v=2026-12-16">
 <style>
 .tabs{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;position:sticky;top:0;z-index:5}
 .tabs button{border:0;background:none;padding:14px 14px;font-weight:500;color:var(--mute);border-bottom:3px solid transparent;white-space:nowrap}
@@ -37,9 +37,9 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:#F3F6FA}
 <div id="app"></div>
 <div id="printArea"></div>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="common.js?v=2026-12-15"></script>
+<script src="common.js?v=2026-12-16"></script>
 <script>
-const PAGE_VERSION = '2026-12-15';
+const PAGE_VERSION = '2026-12-16';
 function verTag() { const c = typeof APP_VERSION === 'undefined' ? '舊版' : APP_VERSION; return c === PAGE_VERSION ? `版本 ${PAGE_VERSION}` : `<span style="color:#ffb4a8">版本不一致：admin.html ${PAGE_VERSION}／common.js ${c}，請重新上傳</span>`; }
 const A = { data: null, key: null, dec: {}, kpi: {}, tab: 'sum', dept: '全部', q: '', idle: null };
 const app = document.getElementById('app');
@@ -284,7 +284,7 @@ const SRC = { '': '手動輸入', total: '總業績達成率（報表）', new: 
   clinic: '所屬院區業績達成率（報表）', 'clinic:長安': '長安院區業績達成率（報表）', 'clinic:板橋': '板橋院區業績達成率（報表）', repurchase: '新客轉舊客再次回購率 ÷ 目標（營業報表）', cash: '現金佔比 ÷ 目標（營業報表）', product: '產品業績達成率（營業報表）',
   csTeam: '約客目標：團隊總到診（客服數據）', csPersonal: '約客目標：個人 CON 數（客服數據）', convG: 'G Line 轉換率 ÷ 目標（客服數據）', convFBL: 'FB Line 轉換率 ÷ 目標（客服數據）', convFBM: 'FB 私訊轉換率 ÷ 目標（客服數據）',
   perfB: '個人業績（不含減重）÷ 目標（營業報表）', beautyDept: '美容部業績（不含減重）÷ 目標（營業報表）', beautyCash: '美容部現金佔比 ÷ 目標（營業報表）', beautyProd: '美容部產品（銷售類）÷ 目標（營業報表）',
-  storeNOC: '院區新客／舊客業績、現金佔比，各占 1/3（營業報表）', refund: '院區直接退費 vs 上限（營業報表）' };
+  storeNOC: '院區新客／舊客業績、現金佔比，各占 1/3（營業報表）', refund: '院區直接退費 ÷ 營業額，與容許比例比較（營業報表）' };
 const CS_SRC = ['csTeam', 'csPersonal', 'convG', 'convFBL', 'convFBM'], CS_POINTS = ['csTeam', 'csPersonal'], PTS_SRC = ['csTeam', 'csPersonal', 'storeNOC', 'refund'];
 const KY = () => A.kyear || String(new Date().getFullYear());
 function monthsOf(year) { return Object.keys(A.months || {}).filter(k => k.startsWith(year + '-')).sort(); }
@@ -445,9 +445,10 @@ function sourceValue(e, it, year) {
       const S = A.cs['S' + year], cl = e.clinic; if (!S) return { v: null, txt: '尚未上傳營業報表' }; if (!S.clinicK) return { v: null, txt: '請到 ⑤ 重新上傳營業報表（新版才有院區資料）' };
       const k = S.clinicK[cl], tk = tgOf(year).clinicK[cl] || {}; if (!k) return { v: null, txt: `營業報表裡沒有「${cl}」院區` };
       if (it.source === 'refund') { const adj = Number(tk.refAdj) || 0, RF = Math.max(0, k.refund + adj), adjT = adj ? `（含手動調整 ${adj > 0 ? '+' : ''}${adj.toLocaleString()} 元${tk.refNote ? '：' + tk.refNote : ''}）` : '';
-        const L = Number(tk.refund) * 1e4 * S.cut / 12; if (!L) return { v: null, txt: `${cl}直接退費 ${fmtW(RF)}${adjT}；請到 ② 填退費上限` };
+        const pctA = Number(tk.refPct) || 0, rate = k.paid ? RF / k.paid * 100 : 0, L = k.paid * pctA / 100;
+        if (!pctA) return { v: null, txt: `${cl}直接退費 ${fmtW(RF)}${adjT}，佔營業額 ${rate.toFixed(2)}%；請到 ② 填退費容許比例` };
         const over = RF / L - 1, pts = over <= 0 ? it.w : Math.max(0, round1(it.w - Math.ceil(over * 10 - 1e-9) * it.w / 5));
-        return { v: pts, txt: `${cl}直接退費 ${fmtW(RF)}（報表 ${k.refundN} 筆）${adjT} ÷ 上限 ${fmtW(L)}${S.cut < 12 ? `（全年 ${tk.refund} 萬 × ${S.cut}/12）` : ''}${over > 0 ? `，超過 ${Math.round(over * 100)}%` : '，未超過'}` }; }
+        return { v: pts, txt: `${cl} 1～${S.cut} 月直接退費 ${fmtW(RF)}（報表 ${k.refundN} 筆）${adjT} ÷ 營業額 ${fmtW(k.paid)} ＝ ${rate.toFixed(2)}%，容許 ${pctA}%（上限 ${fmtW(L)}）${over > 0 ? `，超過上限 ${Math.round(over * 100)}%` : '，未超過'}` }; }
       const nT = sumTo(tk.n, S.cut), oT = sumTo(tk.o, S.cut), cT = Number(tk.cash) || 0, cr = k.paid ? Math.round(k.cash / k.paid * 1000) / 10 : null;
       if (!nT || !oT || !cT) return { v: null, txt: `新客 ${fmtW(k.nw)}・舊客 ${fmtW(k.old)}・現金 ${cr ?? '—'}%；請到 ② 填${cl}的新客、舊客目標與現金佔比目標` };
       const parts = [['新客', pctOf(k.nw, nT)], ['舊客', pctOf(k.old, oT)], ['現金', pctOf(cr, cT)]].map(([lb, p]) => [lb, p, round1(tierFromPct(p, e.template) / 10 * it.w / 3)]);
@@ -559,13 +560,13 @@ function kpiTargets() {
   <div class="card"><b>院區目標（店長、經理的院區業績用）</b><div style="overflow-x:auto"><table class="t"><tr><th>院區</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}</tr>
     ${clinics.map(c => `<tr><td><b>${c}</b></td>${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('c|' + c, i + 1, (t.clinic[c] || {})[i + 1])}</td>`).join('')}</tr>`).join('')}</table></div></div>
   <div class="card"><b>院區 KPI 目標（店長：新客、現金、舊客／退費控管）</b>
-    ${clinics.map(c => `<div style="margin-top:10px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${c}</b><label class="muted">現金佔比% ${mInputs('ck|' + c + '|cash', 0, tk(c).cash)}</label><label class="muted">全年退費上限（萬）${mInputs('ck|' + c + '|refund', 0, tk(c).refund)}</label>
+    ${clinics.map(c => `<div style="margin-top:10px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${c}</b><label class="muted">現金佔比% ${mInputs('ck|' + c + '|cash', 0, tk(c).cash)}</label><label class="muted">退費容許比例（佔營業額 %）${mInputs('ck|' + c + '|refPct', 0, tk(c).refPct)}</label>
       <label class="muted">退費手動調整（元，多算的填負數）<input class="input" style="height:34px;width:90px;padding:0 6px;font-size:13px" inputmode="decimal" data-k="ck|${c}|refAdj" data-i="0" value="${tk(c).refAdj ?? ''}"></label>
       <label class="muted">調整說明 <input class="input" style="height:34px;width:260px;padding:0 6px;font-size:13px" data-rn="${c}" value="${esc(tk(c).refNote || '')}" placeholder="例：楊逸斐轉讓 -10000、楊穎鈞退費 +1000"></label></div>
       <div style="overflow-x:auto"><table class="t"><tr><th></th><th>每月</th><th></th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}<th>全年</th></tr>
       ${[['n', '新客'], ['o', '舊客']].map(([k, lb]) => `<tr><td>${lb}</td><td>${mInputs('q2|cm|' + c + '|' + k, 0, '')}</td><td><button class="btn" style="height:30px;font-size:12px;padding:0 8px" data-fill2="cm|${c}|${k}">套用 12 個月</button></td>
         ${Array.from({ length: 12 }, (_, i) => `<td>${mInputs('cm|' + c + '|' + k, i + 1, (tk(c)[k] || {})[i + 1])}</td>`).join('')}<td class="g" data-sum2="cm|${c}|${k}"></td></tr>`).join('')}</table></div></div>`).join('')}
-    <div class="muted" style="font-size:12px;margin-top:6px">退費＝真正退回給客人的錢：營業報表中負數的收款，不含「課程金額轉換」「抵扣單」「轉單」、備註寫轉讓／轉療程／多付的更正；同一天有轉買其他項目的金額會扣掉。未超過上限滿分，每超過 10% 扣 1 分，超過 50% 為 0 分。營業報表看不出來的（例如沒寫備註的轉讓、報表漏記的退費），用「退費手動調整」補正。</div></div>
+    <div class="muted" style="font-size:12px;margin-top:6px">退費＝真正退回給客人的錢：營業報表中負數的收款，不含「課程金額轉換」「抵扣單」「轉單」、備註寫轉讓／轉療程／多付的更正；同一天有轉買其他項目的金額會扣掉。上限＝該院營業額（營業報表院區總收款，同月份）× 容許比例。未超過上限滿分，每超過上限 10% 扣 1 分，超過 50% 為 0 分。營業報表看不出來的（例如沒寫備註的轉讓、報表漏記的退費），用「退費手動調整」補正。</div></div>
   <div class="card"><b>美容部目標（美容主管用）</b>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px"><label class="muted">現金佔比% ${mInputs('bk|cash', 0, b.cash)}</label><label class="muted">產品全年目標（萬，空白＝各美容師產品目標加總）${mInputs('bk|prod', 0, b.prod)}</label></div>
     <div style="overflow-x:auto"><table class="t"><tr><th></th><th>每月</th><th></th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}月</th>`).join('')}<th>全年</th></tr>
